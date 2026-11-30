@@ -114,7 +114,7 @@ export default function Navbar() {
           className="flex items-center gap-2.5 cursor-pointer group select-none shrink-0"
         >
           <div className="w-8 h-8 rounded bg-[var(--accent-primary-subtle)] border border-[var(--border-color)] flex items-center justify-center group-hover:border-[var(--accent-primary)] transition-colors">
-            <img src="public/icon.ico" alt="logo" />
+            <img src="/icon.ico" alt="logo" />
           </div>
           <span className="font-bold tracking-tight text-base uppercase text-[var(--text-primary)]">
             {t('nav.brandName', 'PS Library')}
