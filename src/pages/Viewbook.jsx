@@ -23,7 +23,9 @@ import {
   Clock,
   Search,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  Star,
+  MessageSquare
 } from 'lucide-react';
 
 const Viewbook = () => {
@@ -41,6 +43,7 @@ const Viewbook = () => {
     cancelBorrowRequest,
     giveBookToStudent,
     markBookReturnedToShelf,
+    submitBookReview,
     toggleFavorite
   } = useAuth();
 
@@ -66,6 +69,7 @@ const Viewbook = () => {
   const [issuingBook, setIssuingBook] = useState(false);
   const [returningCopyBid, setReturningCopyBid] = useState(null);
   const [circulationFeedback, setCirculationFeedback] = useState({ type: '', text: '' });
+  const [confirmModal, setConfirmModal] = useState(null);
 
   // Admin edit state
   const [showEditModal, setShowEditModal] = useState(false);
@@ -73,6 +77,11 @@ const Viewbook = () => {
   const [editAuthor, setEditAuthor] = useState('');
   const [editDescription, setEditDescription] = useState('');
   const [updatingBook, setUpdatingBook] = useState(false);
+
+  // Student Post-Return Review (Rating & Comment) state
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
+  const [submittingReview, setSubmittingReview] = useState(false);
 
   const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
   const API_KEY = import.meta.env.VITE_API_KEY || 'supersecret';
@@ -100,6 +109,20 @@ const Viewbook = () => {
         String(b.bookId || '').split('-')[0] === baseIsbnOfBook)
   );
 
+  // Check if current logged-in student has borrowed and RETURNED this book (eligible to leave rating & comment)
+  const hasReturnedThisBook = Boolean(
+    reader?.borrowedBooks?.some(
+      (b) =>
+        b.status === 'returned' &&
+        (b.bookId === id ||
+          b.bookId === book?.bid ||
+          b.copyBid === book?.bid ||
+          String(b.bookId || '').split('-')[0] === baseIsbnOfBook ||
+          String(b.copyBid || '').split('-')[0] === baseIsbnOfBook ||
+          (b.bookName && book?.name && b.bookName.toLowerCase() === book.name.toLowerCase()))
+    )
+  );
+
   const fetchBookAndCopies = useCallback(async () => {
     try {
       const authHeaders = {
@@ -125,6 +148,15 @@ const Viewbook = () => {
       setEditName(data.name || '');
       setEditAuthor(data.author || '');
       setEditDescription(data.description || '');
+      if (reader?._id && Array.isArray(data.reviews)) {
+        const myExistingReview = data.reviews.find(
+          (r) => String(r.studentId) === String(reader._id)
+        );
+        if (myExistingReview) {
+          setReviewRating(Number(myExistingReview.rating) || 5);
+          setReviewComment(myExistingReview.comment || '');
+        }
+      }
       setError(null);
 
       const basePrefix = String(data.bid || '').split('-')[0];
@@ -237,7 +269,10 @@ const Viewbook = () => {
       );
       await fetchBookAndCopies();
     } catch (err) {
-      alert(err.message || 'Failed to submit borrow request');
+      setCirculationFeedback({
+        type: 'error',
+        text: err.message || 'Failed to submit borrow request'
+      });
     } finally {
       setBorrowing(false);
     }
@@ -249,9 +284,13 @@ const Viewbook = () => {
       setCancellingReq(true);
       await cancelBorrowRequest(book?.bid || id);
       setRequestSuccessMsg('');
+      setCirculationFeedback({ type: 'success', text: 'Borrow request cancelled.' });
       await fetchBookAndCopies();
     } catch (err) {
-      alert(err.message || 'Failed to cancel request');
+      setCirculationFeedback({
+        type: 'error',
+        text: err.message || 'Failed to cancel request'
+      });
     } finally {
       setCancellingReq(false);
     }
@@ -316,29 +355,72 @@ const Viewbook = () => {
   };
 
   // Librarian / SuperAdmin action: Accept returned book & mark back in shelves
-  const handleReturnCopyToShelf = async (copy) => {
+  const handleReturnCopyToShelf = (copy) => {
     if (!canManageCirculation) return;
-    if (
-      !window.confirm(
-        `Mark copy ${copy.bid} as returned and back on the library shelves (borrowed = 0)?`
-      )
-    ) {
+    setConfirmModal({
+      title: 'Mark Copy Returned in Shelves',
+      message: `Mark copy ${copy.bid} as returned and back on the library shelves (borrowed = 0)?`,
+      confirmLabel: 'Mark in Shelves',
+      variant: 'primary',
+      onConfirm: async () => {
+        try {
+          setReturningCopyBid(copy.bid);
+          setCirculationFeedback({ type: '', text: '' });
+          const res = await markBookReturnedToShelf(copy._id || copy.bid, copy.bid);
+          setCirculationFeedback({
+            type: 'success',
+            text: res.message || `Copy ${copy.bid} marked as returned in shelves!`
+          });
+          await fetchBookAndCopies();
+        } catch (err) {
+          setCirculationFeedback({
+            type: 'error',
+            text: err.message || 'Failed to mark copy as in shelves'
+          });
+        } finally {
+          setReturningCopyBid(null);
+        }
+      }
+    });
+  };
+
+  // Student action: Submit star rating & comment after returning the book
+  const handleSubmitReview = async (e) => {
+    e.preventDefault();
+    if (!hasReturnedThisBook) {
+      setCirculationFeedback({
+        type: 'error',
+        text: 'You can only leave a rating and comment after borrowing and returning this book.'
+      });
+      return;
+    }
+    if (!reviewComment.trim()) {
+      setCirculationFeedback({
+        type: 'error',
+        text: 'Please write a comment about the book before submitting.'
+      });
       return;
     }
 
     try {
-      setReturningCopyBid(copy.bid);
+      setSubmittingReview(true);
       setCirculationFeedback({ type: '', text: '' });
-      const res = await markBookReturnedToShelf(copy._id || copy.bid, copy.bid);
+      const res = await submitBookReview(book?._id || book?.bid || id, {
+        rating: reviewRating,
+        comment: reviewComment.trim()
+      });
       setCirculationFeedback({
         type: 'success',
-        text: res.message || `Copy ${copy.bid} marked as returned in shelves!`
+        text: res.message || 'Your rating and comment have been published!'
       });
       await fetchBookAndCopies();
     } catch (err) {
-      alert(err.message || 'Failed to mark copy as in shelves');
+      setCirculationFeedback({
+        type: 'error',
+        text: err.message || 'Failed to submit rating and comment'
+      });
     } finally {
-      setReturningCopyBid(null);
+      setSubmittingReview(false);
     }
   };
 
@@ -351,7 +433,10 @@ const Viewbook = () => {
     try {
       await toggleFavorite(book?.bid || id);
     } catch (err) {
-      alert(err.message || 'Failed to update favorite');
+      setCirculationFeedback({
+        type: 'error',
+        text: err.message || 'Failed to update favorite'
+      });
     }
   };
 
@@ -376,28 +461,43 @@ const Viewbook = () => {
       const updated = await res.json();
       setBook(updated);
       setShowEditModal(false);
+      setCirculationFeedback({
+        type: 'success',
+        text: 'Book record updated successfully.'
+      });
     } catch (err) {
-      alert(err.message || 'Error updating book');
+      setCirculationFeedback({
+        type: 'error',
+        text: err.message || 'Error updating book'
+      });
     } finally {
       setUpdatingBook(false);
     }
   };
 
-  const handleDeleteBook = async () => {
-    if (!window.confirm('Are you sure you want to delete this book entry from the library catalog?'))
-      return;
-    try {
-      const res = await fetch(`${API_BASE_URL}/books/${book?.bid || id}`, {
-        method: 'DELETE',
-        headers: { 'x-api-key': API_KEY }
-      });
+  const handleDeleteBook = () => {
+    setConfirmModal({
+      title: 'Delete Book Record',
+      message: 'Are you sure you want to delete this book entry from the library catalog?',
+      confirmLabel: 'Delete Book',
+      variant: 'danger',
+      onConfirm: async () => {
+        try {
+          const res = await fetch(`${API_BASE_URL}/books/${book?.bid || id}`, {
+            method: 'DELETE',
+            headers: { 'x-api-key': API_KEY }
+          });
 
-      if (!res.ok) throw new Error('Failed to delete book');
-      alert('Book removed from catalog');
-      navigate('/search');
-    } catch (err) {
-      alert(err.message || 'Error deleting book');
-    }
+          if (!res.ok) throw new Error('Failed to delete book');
+          navigate('/search');
+        } catch (err) {
+          setCirculationFeedback({
+            type: 'error',
+            text: err.message || 'Error deleting book'
+          });
+        }
+      }
+    });
   };
 
   if (loading) {
@@ -437,6 +537,33 @@ const Viewbook = () => {
   const availableCopies = allCopies.filter(
     (c) => !c.borrowed || c.borrowed === '0' || c.borrowed === ''
   );
+
+  // Aggregate student reviews across book/copies (deduplicated by studentId)
+  const bookReviews = (() => {
+    const map = new Map();
+    const sources = [book, ...allCopies];
+    sources.forEach((src) => {
+      if (Array.isArray(src?.reviews)) {
+        src.reviews.forEach((rev) => {
+          if (rev && rev.studentId) {
+            map.set(String(rev.studentId), rev);
+          }
+        });
+      }
+    });
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
+    );
+  })();
+
+  const averageRating =
+    bookReviews.length > 0
+      ? Math.round(
+          (bookReviews.reduce((acc, r) => acc + (Number(r.rating) || 0), 0) /
+            bookReviews.length) *
+            10
+        ) / 10
+      : 0;
 
   // Determine how to render a copy's borrower info based on privacy rules:
   // Normal users NEVER see who has the book; only librarian, admins (isStaff), and the borrowing student themselves see it.
@@ -533,6 +660,32 @@ const Viewbook = () => {
         </div>
 
         {/* Main Book Record Card */}
+        {circulationFeedback.text && (
+          <div
+            className={`mb-4 p-3.5 rounded-md border text-xs font-semibold flex items-center justify-between gap-3 ${
+              circulationFeedback.type === 'success'
+                ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-500'
+                : 'bg-rose-500/15 border-rose-500/30 text-rose-500'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {circulationFeedback.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0" />
+              )}
+              <span>{circulationFeedback.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCirculationFeedback({ type: '', text: '' })}
+              className="p-1 hover:opacity-75 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         <div className="bg-[var(--bg-elevated)] border border-[var(--border-color)] rounded-lg p-6 sm:p-8 shadow-xs">
           <div className="flex flex-col md:flex-row gap-8">
             {/* Left Column: Cover & Actions */}
@@ -1107,6 +1260,155 @@ const Viewbook = () => {
                   </div>
                 )}
               </div>
+
+              {/* STUDENT RATINGS & COMMENTS (POST-RETURN REVIEWS) */}
+              <div className="pt-6 border-t border-[var(--border-color)] space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
+                      <MessageSquare className="w-4 h-4 text-[#337ab7]" />
+                      <span>Student Ratings &amp; Comments ({bookReviews.length})</span>
+                    </h3>
+                    <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                      Verified feedback from students who have borrowed and returned this book
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 bg-[var(--bg-secondary)] border border-[var(--border-color)] px-3 py-1.5 rounded">
+                    <div className="flex items-center gap-0.5 text-amber-500">
+                      {[1, 2, 3, 4, 5].map((st) => (
+                        <Star
+                          key={st}
+                          className={`w-3.5 h-3.5 ${
+                            st <= Math.round(averageRating)
+                              ? 'fill-amber-500 text-amber-500'
+                              : 'text-[var(--text-muted)]'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <span className="text-xs font-bold text-[var(--text-primary)] font-mono">
+                      {bookReviews.length > 0 ? `${averageRating} / 5` : 'No ratings yet'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Review Submission Form (Only for students who have returned this book) */}
+                {hasReturnedThisBook ? (
+                  <form
+                    onSubmit={handleSubmitReview}
+                    className="bg-[var(--bg-secondary)] border border-[var(--border-color)] rounded-md p-4 space-y-3.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[var(--text-primary)]">
+                        Leave Your Rating &amp; Comment (Returned Reader)
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <span className="text-[11px] font-semibold text-[var(--text-secondary)] mr-1">
+                          Your Rating:
+                        </span>
+                        {[1, 2, 3, 4, 5].map((starVal) => (
+                          <button
+                            key={starVal}
+                            type="button"
+                            onClick={() => setReviewRating(starVal)}
+                            className="p-0.5 cursor-pointer transition-transform hover:scale-110"
+                            title={`${starVal} Star${starVal > 1 ? 's' : ''}`}
+                          >
+                            <Star
+                              className={`w-4 h-4 ${
+                                starVal <= reviewRating
+                                  ? 'fill-amber-500 text-amber-500'
+                                  : 'text-[var(--text-muted)]'
+                              }`}
+                            />
+                          </button>
+                        ))}
+                        <span className="ml-1 text-xs font-mono font-bold text-amber-500">
+                          {reviewRating}/5
+                        </span>
+                      </div>
+                    </div>
+
+                    <textarea
+                      rows={3}
+                      value={reviewComment}
+                      onChange={(e) => setReviewComment(e.target.value)}
+                      placeholder="Share your thoughts and review after reading and returning this book..."
+                      className="cw-textarea w-full text-xs"
+                      required
+                    />
+
+                    <div className="flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={submittingReview}
+                        className="cw-btn-primary px-4 py-2 text-xs cursor-pointer"
+                      >
+                        {submittingReview ? 'Publishing...' : 'Publish Rating & Comment'}
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="p-3.5 rounded bg-[var(--bg-secondary)] border border-[var(--border-color)] text-xs text-[var(--text-secondary)] flex items-center justify-between gap-3">
+                    <span>
+                      Students can leave a star rating and comment after borrowing and returning this book to the library shelves.
+                    </span>
+                    <span className="cw-badge-info shrink-0">Verified Returns Only</span>
+                  </div>
+                )}
+
+                {/* List of Student Comments */}
+                {bookReviews.length === 0 ? (
+                  <div className="p-6 text-center bg-[var(--bg-secondary)] border border-[var(--border-color)] rounded text-xs text-[var(--text-secondary)]">
+                    No student comments yet. Be the first to review this book after returning it!
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {bookReviews.map((rev, idx) => (
+                      <div
+                        key={`${rev.studentId}-${idx}`}
+                        className="p-4 rounded bg-[var(--bg-secondary)] border border-[var(--border-color)] space-y-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-[var(--text-primary)]">
+                              {rev.studentName || 'Student Reader'}
+                            </span>
+                            {rev.studentClass && (
+                              <span className="px-2 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-color)] text-[10px] font-semibold text-[#3b9c88]">
+                                Class: {rev.studentClass}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-0.5 text-amber-500">
+                              {[1, 2, 3, 4, 5].map((st) => (
+                                <Star
+                                  key={st}
+                                  className={`w-3.5 h-3.5 ${
+                                    st <= (Number(rev.rating) || 0)
+                                      ? 'fill-amber-500 text-amber-500'
+                                      : 'text-[var(--text-muted)]'
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                            {rev.createdAt && (
+                              <span className="text-[10px] font-mono text-[var(--text-muted)]">
+                                {new Date(rev.createdAt).toLocaleDateString()}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <p className="text-xs text-[var(--text-primary)] leading-relaxed whitespace-pre-line">
+                          {rev.comment}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -1184,6 +1486,58 @@ const Viewbook = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* IN-WEB CONFIRMATION MODAL */}
+      {confirmModal && (
+        <div className="fixed inset-0 z-[200] bg-black/60 flex items-center justify-center p-4">
+          <div className="bg-[var(--bg-elevated)] border border-[var(--border-color)] rounded-lg p-6 w-full max-w-md shadow-xl">
+            <div className="flex items-center justify-between mb-3 pb-3 border-b border-[var(--border-color)]">
+              <h3 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
+                <AlertCircle
+                  className={`w-4 h-4 ${
+                    confirmModal.variant === 'danger' ? 'text-rose-500' : 'text-[#337ab7]'
+                  }`}
+                />
+                <span>{confirmModal.title || 'Confirm Action'}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setConfirmModal(null)}
+                className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] p-1 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-[var(--text-secondary)] leading-relaxed mb-5">
+              {confirmModal.message}
+            </p>
+            <div className="flex justify-end gap-2 pt-3 border-t border-[var(--border-color)]">
+              <button
+                type="button"
+                onClick={() => setConfirmModal(null)}
+                className="cw-btn px-4 py-2 text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const fn = confirmModal.onConfirm;
+                  setConfirmModal(null);
+                  if (fn) await fn();
+                }}
+                className={`px-4 py-2 rounded text-xs font-semibold text-white cursor-pointer ${
+                  confirmModal.variant === 'danger'
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : 'bg-[#337ab7] hover:bg-[#286090]'
+                }`}
+              >
+                {confirmModal.confirmLabel || 'Confirm'}
+              </button>
+            </div>
           </div>
         </div>
       )}

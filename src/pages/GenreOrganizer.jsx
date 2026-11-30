@@ -76,7 +76,6 @@ export default function GenreOrganizer() {
     if (/^Bearer\s+/i.test(keyToUse) || /^ya29\./.test(keyToUse) || keyToUse.split('.').length === 3) {
       const message = 'Enter a Gemini API key from Google AI Studio, not an OAuth, ID, or Bearer token.';
       setCurrentActionMsg(`Error: ${message}`);
-      alert(message);
       return null;
     }
 
@@ -119,7 +118,6 @@ export default function GenreOrganizer() {
       setCurrentActionMsg(`Error: ${err.message}`);
       setIsRunning(false);
       autoRunRef.current = false;
-      alert(`AI Processing Error: ${err.message}`);
       return null;
     }
   };
@@ -160,31 +158,31 @@ export default function GenreOrganizer() {
     setCurrentActionMsg('Auto-run paused cleanly.');
   };
 
+  const [confirmReset, setConfirmReset] = useState(false);
+
   const handleResetCheckpoint = async () => {
-    if (!window.confirm('Reset genre organization progress? This will reset the checkpoint counter so you can re-organize books.')) {
-      return;
-    }
     try {
       const res = await fetch(`${API_BASE_URL}/books/genre-organizer/reset`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ resetMasterGenres: false })
       });
-      const data = await res.json();
+      await res.json();
       if (res.ok) {
         setLastBatchResults([]);
+        setConfirmReset(false);
         fetchStatus();
-        alert('Organization checkpoint reset successfully!');
+        setCurrentActionMsg('Organization checkpoint reset successfully!');
       }
     } catch (err) {
-      alert(`Reset error: ${err.message}`);
+      setCurrentActionMsg(`Reset error: ${err.message}`);
     }
   };
 
   const handleSaveMasterGenres = async () => {
     const genresArray = masterGenresInput.split(',').map(s => s.trim()).filter(Boolean);
     if (genresArray.length === 0) {
-      alert('Master genre list cannot be empty.');
+      setCurrentActionMsg('Error: Master genre list cannot be empty.');
       return;
     }
 
@@ -198,10 +196,10 @@ export default function GenreOrganizer() {
       if (res.ok) {
         setStatus(prev => ({ ...prev, masterGenres: data.masterGenres }));
         setIsEditingMaster(false);
-        alert('Master canonical genre list updated!');
+        setCurrentActionMsg('Master canonical genre list updated!');
       }
     } catch (err) {
-      alert(`Failed to update master genres: ${err.message}`);
+      setCurrentActionMsg(`Failed to update master genres: ${err.message}`);
     }
   };
 

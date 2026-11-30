@@ -13,6 +13,7 @@ import Signup from './pages/Signup'
 import AccountDashboard from './pages/AccountDashboard'
 import GenreOrganizer from './pages/GenreOrganizer'
 import AdminPanel from './pages/AdminPanel'
+import HistoryDatabase from './pages/HistoryDatabase'
 
 // Google OAuth Client ID (from environment or default placeholder)
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '1089234567890-demo.apps.googleusercontent.com';
@@ -30,6 +31,8 @@ function App() {
               <Route path="/add" element={<AddBook />} />
               <Route path="/admin" element={<AdminPanel />} />
               <Route path="/admin/panel" element={<AdminPanel />} />
+              <Route path="/history" element={<HistoryDatabase />} />
+              <Route path="/admin/history" element={<HistoryDatabase />} />
               <Route path="/admin/genres" element={<GenreOrganizer />} />
               <Route path="/genres" element={<GenreOrganizer />} />
               <Route path="/book/:id" element={<Viewbook />} />

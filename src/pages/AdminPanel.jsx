@@ -8,7 +8,7 @@ import {
   BookOpen, Users, PlusCircle, Search, MoreVertical, Edit3, Trash2,
   Copy, Sparkles, Filter, ChevronLeft, ChevronRight, CheckCircle2,
   AlertCircle, Shield, UserPlus, RefreshCw, X, Upload, Calendar, ArrowRight,
-  Layers, Lock, RotateCcw, Clock, UserCheck, Bookmark
+  Layers, Lock, RotateCcw, Clock, UserCheck, Bookmark, Database
 } from 'lucide-react';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'https://pslibrarybackend.onrender.com';
@@ -76,12 +76,20 @@ export default function AdminPanel() {
   });
   const [genreTagInput, setGenreTagInput] = useState('');
 
-  // Form states for SUX Copy Creation
+  // Form states for SUX Copy Creation (starts empty - no automatic 2 SUX)
   const [suxForm, setSuxForm] = useState({
     baseBook: null,
     suxInput: '',
-    suxList: ['1']
+    suxList: []
   });
+
+  // In-web notification banner & confirmation modal (replaces native alert/confirm)
+  const [webNotice, setWebNotice] = useState({ type: '', text: '' });
+  const [confirmModal, setConfirmModal] = useState(null); // { title, message, confirmLabel, variant, onConfirm }
+
+  const showNotice = (type, text) => {
+    setWebNotice({ type, text });
+  };
 
   // Form states for User Edit / Create
   const [userForm, setUserForm] = useState({
@@ -181,30 +189,31 @@ export default function AdminPanel() {
   };
 
   // Mark Returned Book as Back in Shelves (Librarian & Super Admin ONLY)
-  const handleMarkInShelves = async (book) => {
+  const handleMarkInShelves = (book) => {
     if (!canManageCirculation) {
-      alert('Only a Librarian or Super Admin can mark returned books as in the shelves.');
+      showNotice('error', 'Only a Librarian or Super Admin can mark returned books as in the shelves.');
       return;
     }
-    if (
-      !window.confirm(
-        `Accept returned book "${book.name}" (${book.bid}) and mark it back on the library shelves?`
-      )
-    ) {
-      return;
-    }
-
-    try {
-      setReturningBookId(book._id || book.bid);
-      await markBookReturnedToShelf(book._id || book.bid, book.bid);
-      await fetchTakenBooks();
-      fetchStats();
-      if (activeTab === 'books') fetchBooks();
-    } catch (err) {
-      alert(err.message || 'Failed to mark book as in shelves');
-    } finally {
-      setReturningBookId(null);
-    }
+    setConfirmModal({
+      title: 'Mark Book Returned in Shelves',
+      message: `Accept returned book "${book.name}" (${book.bid}) and mark it back on the library shelves?`,
+      confirmLabel: 'Mark in Shelves',
+      variant: 'primary',
+      onConfirm: async () => {
+        try {
+          setReturningBookId(book._id || book.bid);
+          await markBookReturnedToShelf(book._id || book.bid, book.bid);
+          showNotice('success', `Copy ${book.bid} of "${book.name}" marked as returned in shelves.`);
+          await fetchTakenBooks();
+          fetchStats();
+          if (activeTab === 'books') fetchBooks();
+        } catch (err) {
+          showNotice('error', err.message || 'Failed to mark book as in shelves');
+        } finally {
+          setReturningBookId(null);
+        }
+      }
+    });
   };
 
   // Filtered Taken Books based on Search Query
@@ -323,52 +332,62 @@ export default function AdminPanel() {
       });
 
       if (res.ok) {
-        alert('Book entry approved and added to the public catalog!');
+        showNotice('success', 'Book entry approved and added to the public catalog!');
         fetchPendingBooks();
         fetchStats();
       } else {
         const err = await res.json();
-        alert('Failed to approve book: ' + (err.error || 'Error'));
+        showNotice('error', 'Failed to approve book: ' + (err.error || 'Error'));
       }
     } catch (err) {
-      alert('Network error while approving book entry');
+      showNotice('error', 'Network error while approving book entry');
     }
   };
 
-  // Change User Role Handler (Super Admin only)
-  const handleChangeUserRole = async (userId, targetRole, currentRole) => {
-    if (!isSuperAdmin) {
-      alert('Access Denied: Only Super Admins can alter user roles.');
-      return;
-    }
-    if (currentRole === 'superadmin' && targetRole !== 'superadmin') {
-      if (!window.confirm('Warning: You are demoting a Super Admin. Continue?')) return;
-    }
-
+  // Change User Role Handler (Super Admin & Librarian)
+  const executeChangeUserRole = async (userId, targetRole) => {
     try {
       const res = await fetch(`${API_BASE_URL}/readers/${userId}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
-          'x-requester-role': 'superadmin'
+          'x-requester-role': reader?.role || 'superadmin'
         },
         body: JSON.stringify({
           role: targetRole,
-          requesterRole: 'superadmin'
+          requesterRole: reader?.role || 'superadmin'
         })
       });
 
       if (res.ok) {
-        alert(`User role updated to ${targetRole.toUpperCase()} successfully!`);
+        showNotice('success', `User role updated to ${targetRole.toUpperCase()} successfully!`);
         if (activeTab === 'admin-stats') fetchAdminStats();
         if (activeTab === 'users') fetchUsers();
       } else {
         const data = await res.json();
-        alert('Role change failed: ' + (data.message || 'Error'));
+        showNotice('error', 'Role change failed: ' + (data.message || 'Error'));
       }
     } catch (err) {
-      alert('Error updating user role');
+      showNotice('error', 'Error updating user role');
     }
+  };
+
+  const handleChangeUserRole = (userId, targetRole, currentRole) => {
+    if (!isSuperAdmin) {
+      showNotice('error', 'Access Denied: Only Super Admins or Librarians can alter user roles.');
+      return;
+    }
+    if (currentRole === 'superadmin' && targetRole !== 'superadmin') {
+      setConfirmModal({
+        title: 'Demote Super Admin Account',
+        message: 'Warning: You are changing a Super Admin account role. Do you want to continue?',
+        confirmLabel: 'Confirm Role Change',
+        variant: 'danger',
+        onConfirm: () => executeChangeUserRole(userId, targetRole)
+      });
+      return;
+    }
+    executeChangeUserRole(userId, targetRole);
   };
 
   useEffect(() => {
@@ -448,7 +467,7 @@ export default function AdminPanel() {
 
     const apiKey = import.meta.env.VITE_IMGBB_API_KEY;
     if (!apiKey) {
-      alert('ImgBB API key missing in environment (VITE_IMGBB_API_KEY). You can paste an image URL directly.');
+      showNotice('error', 'ImgBB API key missing in environment (VITE_IMGBB_API_KEY). You can paste an image URL directly.');
       return;
     }
 
@@ -468,7 +487,7 @@ export default function AdminPanel() {
         if (result.success) {
           setBookForm(prev => ({ ...prev, image: result.data.url }));
         } else {
-          alert('Failed to upload image to ImgBB: ' + (result.error?.message || 'Error'));
+          showNotice('error', 'Failed to upload image to ImgBB: ' + (result.error?.message || 'Error'));
         }
         setUploadingImg(false);
       };
@@ -482,58 +501,66 @@ export default function AdminPanel() {
   // Handler: Save Book Edit
   const handleSaveBook = async () => {
     if (!bookForm.name || !bookForm.author || !bookForm.bid) {
-      alert('Title, Author, and BID code are required.');
+      showNotice('error', 'Title, Author, and BID code are required.');
       return;
     }
 
     try {
+      const headers = {
+        'Content-Type': 'application/json',
+        'x-api-key': API_KEY
+      };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
       const res = await fetch(`${API_BASE_URL}/books/${bookForm._id}`, {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': API_KEY
-        },
+        headers,
         body: JSON.stringify(bookForm)
       });
 
       if (res.ok) {
-        alert('Book details updated successfully!');
+        showNotice('success', 'Book details updated successfully!');
         setEditBookModal(null);
         fetchBooks();
         fetchStats();
       } else {
         const err = await res.json();
-        alert('Failed to update book: ' + (err.error || 'Server error'));
+        showNotice('error', 'Failed to update book: ' + (err.error || 'Server error'));
       }
     } catch (err) {
-      alert('Network error while updating book');
+      showNotice('error', 'Network error while updating book');
     }
   };
 
   // Handler: Delete Book
-  const handleDeleteBook = async (bookId) => {
-    if (!window.confirm('Are you sure you want to permanently delete this book entry?')) return;
-
-    try {
-      const res = await fetch(`${API_BASE_URL}/books/${bookId}`, {
-        method: 'DELETE',
-        headers: { 'x-api-key': API_KEY }
-      });
-      if (res.ok) {
-        alert('Book copy deleted.');
-        fetchBooks();
-        fetchStats();
-      } else {
-        alert('Failed to delete book.');
+  const handleDeleteBook = (bookId) => {
+    setConfirmModal({
+      title: 'Delete Book Record',
+      message: 'Are you sure you want to permanently delete this book entry from the catalog?',
+      confirmLabel: 'Delete Book',
+      variant: 'danger',
+      onConfirm: async () => {
+        try {
+          const res = await fetch(`${API_BASE_URL}/books/${bookId}`, {
+            method: 'DELETE',
+            headers: { 'x-api-key': API_KEY }
+          });
+          if (res.ok) {
+            showNotice('info', 'Book copy deleted from catalog.');
+            fetchBooks();
+            fetchPendingBooks();
+            fetchStats();
+          } else {
+            showNotice('error', 'Failed to delete book.');
+          }
+        } catch (err) {
+          showNotice('error', 'Error deleting book.');
+        }
       }
-    } catch (err) {
-      alert('Error deleting book.');
-    }
+    });
   };
 
-  // Handler: Open SUX Copy Modal for existing book
+  // Handler: Open SUX Copy Modal for existing book (starts with empty suxList - no automatic 2 SUX)
   const handleOpenSuxModal = (book) => {
-    // Extract base ISBN (first 13 chars or prefix before hyphen)
     const rawBid = book.bid || '';
     const baseIsbn = rawBid.includes('-') ? rawBid.split('-')[0] : rawBid;
 
@@ -541,14 +568,14 @@ export default function AdminPanel() {
       baseBook: book,
       baseIsbn: baseIsbn,
       suxInput: '',
-      suxList: ['2'] // default copy suffix
+      suxList: []
     });
     setSuxModal(book);
   };
 
   // Handler: Process SUX Range / List parsing
-  const handleAddSuxTokens = (inputVal) => {
-    if (!inputVal) return;
+  const parseSuxInputTokens = (inputVal) => {
+    if (!inputVal) return [];
     const tokens = inputVal.split(/[,;\s]+/).map(s => s.trim()).filter(Boolean);
     const expanded = [];
 
@@ -567,6 +594,12 @@ export default function AdminPanel() {
       }
       expanded.push(tok);
     });
+    return expanded;
+  };
+
+  const handleAddSuxTokens = (inputVal) => {
+    const expanded = parseSuxInputTokens(inputVal);
+    if (!expanded.length) return;
 
     setSuxForm(prev => {
       const updated = [...prev.suxList];
@@ -579,15 +612,22 @@ export default function AdminPanel() {
 
   // Handler: Save SUX copies
   const handleSaveSuxCopies = async () => {
-    if (!suxForm.suxList.length) {
-      alert('Please specify at least one SUX suffix code.');
+    const finalSuxList = [...suxForm.suxList];
+    if (suxForm.suxInput && suxForm.suxInput.trim()) {
+      parseSuxInputTokens(suxForm.suxInput).forEach(code => {
+        if (!finalSuxList.includes(code)) finalSuxList.push(code);
+      });
+    }
+
+    if (!finalSuxList.length) {
+      showNotice('error', 'Please enter at least one SUX suffix code.');
       return;
     }
 
-    const { baseBook, baseIsbn, suxList } = suxForm;
+    const { baseBook, baseIsbn } = suxForm;
     let addedCount = 0;
 
-    for (const suxCode of suxList) {
+    for (const suxCode of finalSuxList) {
       const newBid = `${baseIsbn}-${suxCode}`;
       try {
         const res = await fetch(`${API_BASE_URL}/books`, {
@@ -614,7 +654,7 @@ export default function AdminPanel() {
       }
     }
 
-    alert(`Successfully registered ${addedCount} new SUX copy/copies!`);
+    showNotice('success', `Successfully registered ${addedCount} new SUX copy/copies!`);
     setSuxModal(null);
     fetchBooks();
     fetchStats();
@@ -640,7 +680,7 @@ export default function AdminPanel() {
   // Handler: Save User Edit
   const handleSaveUser = async () => {
     if (!userForm.name || !userForm.email) {
-      alert('Name and Email are required.');
+      showNotice('error', 'Name and Email are required.');
       return;
     }
 
@@ -657,65 +697,78 @@ export default function AdminPanel() {
       });
 
       if (res.ok) {
-        alert('User profile updated successfully!');
+        showNotice('success', 'User profile updated successfully!');
         setEditUserModal(null);
         fetchUsers();
         fetchStats();
       } else {
         const data = await res.json();
-        alert('Failed to update user: ' + (data.message || 'Error'));
+        showNotice('error', 'Failed to update user: ' + (data.message || 'Error'));
       }
     } catch (err) {
-      alert('Network error while updating user profile');
+      showNotice('error', 'Network error while updating user profile');
     }
   };
 
   // Handler: Save Create User
   const handleSaveCreateUser = async () => {
     if (!userForm.name || !userForm.email || !userForm.password) {
-      alert('Name, Email, and Password are required to create a new user.');
+      showNotice('error', 'Name, Email, and Password are required to create a new user.');
       return;
     }
 
     try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
       const res = await fetch(`${API_BASE_URL}/readers/signup`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(userForm)
       });
 
       if (res.ok) {
-        alert('New user account created successfully!');
+        showNotice('success', 'New user account created successfully!');
         setCreateUserModal(false);
         fetchUsers();
         fetchStats();
       } else {
         const data = await res.json();
-        alert('Failed to create user: ' + (data.message || 'Error'));
+        showNotice('error', 'Failed to create user: ' + (data.message || 'Error'));
       }
     } catch (err) {
-      alert('Network error while creating user');
+      showNotice('error', 'Network error while creating user');
     }
   };
 
   // Handler: Delete User
-  const handleDeleteUser = async (userId) => {
-    if (!window.confirm('Are you sure you want to delete this user account?')) return;
-
-    try {
-      const res = await fetch(`${API_BASE_URL}/readers/${userId}`, {
-        method: 'DELETE'
-      });
-      if (res.ok) {
-        alert('User account deleted.');
-        fetchUsers();
-        fetchStats();
-      } else {
-        alert('Failed to delete user account.');
+  const handleDeleteUser = (userId) => {
+    setConfirmModal({
+      title: 'Delete User Account',
+      message: 'Are you sure you want to permanently delete this user account?',
+      confirmLabel: 'Delete Account',
+      variant: 'danger',
+      onConfirm: async () => {
+        try {
+          const headers = {
+            'x-requester-role': reader?.role || 'superadmin'
+          };
+          if (token) headers['Authorization'] = `Bearer ${token}`;
+          const res = await fetch(`${API_BASE_URL}/readers/${userId}`, {
+            method: 'DELETE',
+            headers
+          });
+          if (res.ok) {
+            showNotice('info', 'User account deleted.');
+            fetchUsers();
+            fetchStats();
+          } else {
+            showNotice('error', 'Failed to delete user account.');
+          }
+        } catch (err) {
+          showNotice('error', 'Error deleting user account.');
+        }
       }
-    } catch (err) {
-      alert('Error deleting user account.');
-    }
+    });
   };
 
   return (
@@ -845,6 +898,18 @@ export default function AdminPanel() {
                   </span>
                 </button>
 
+                {canManageCirculation && (
+                  <button
+                    onClick={() => navigate('/history')}
+                    className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-md text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3">
+                      <Database className="w-4 h-4 text-[#3b9c88]" />
+                      <span>{t('nav.historyDatabase', 'History Database')}</span>
+                    </div>
+                  </button>
+                )}
+
                 <button
                   onClick={() => navigate('/admin/genres')}
                   className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-md text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
@@ -883,6 +948,35 @@ export default function AdminPanel() {
           <main className="flex-1 p-6 lg:p-8 flex flex-col justify-between overflow-x-hidden bg-[var(--bg-elevated)]">
 
             <div>
+              {/* In-Web Status Notification Banner */}
+              {webNotice.text && (
+                <div
+                  className={`mb-5 p-3.5 rounded-md border text-xs font-semibold flex items-center justify-between gap-3 ${
+                    webNotice.type === 'success'
+                      ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-500'
+                      : webNotice.type === 'error'
+                      ? 'bg-rose-500/15 border-rose-500/30 text-rose-500'
+                      : 'bg-[#337ab7]/15 border-[#337ab7]/30 text-[#337ab7]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    {webNotice.type === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>{webNotice.text}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setWebNotice({ type: '', text: '' })}
+                    className="p-1 hover:opacity-75 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               {/* Top Header Bar */}
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6 pb-5 border-b border-[var(--border-color)]">
 
@@ -2031,6 +2125,60 @@ export default function AdminPanel() {
               </button>
             </div>
 
+          </div>
+        </div>
+      )}
+
+      {/* ================= IN-WEB CONFIRMATION MODAL ================= */}
+      {confirmModal && (
+        <div className="fixed inset-0 z-[250] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[var(--bg-elevated)] text-[var(--text-primary)] rounded-lg max-w-md w-full p-6 shadow-2xl border border-[var(--border-color)]">
+            <div className="flex items-center justify-between mb-3 pb-3 border-b border-[var(--border-color)]">
+              <h3 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
+                <AlertCircle
+                  className={`w-4 h-4 ${
+                    confirmModal.variant === 'danger' ? 'text-rose-500' : 'text-[#337ab7]'
+                  }`}
+                />
+                <span>{confirmModal.title || 'Confirm Action'}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setConfirmModal(null)}
+                className="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-[var(--text-secondary)] leading-relaxed mb-6">
+              {confirmModal.message}
+            </p>
+
+            <div className="flex justify-end gap-2.5 pt-3 border-t border-[var(--border-color)]">
+              <button
+                type="button"
+                onClick={() => setConfirmModal(null)}
+                className="px-4 py-2 rounded-md border border-[var(--border-color)] bg-[var(--bg-secondary)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const fn = confirmModal.onConfirm;
+                  setConfirmModal(null);
+                  if (fn) await fn();
+                }}
+                className={`px-4 py-2 rounded-md text-white text-xs font-semibold cursor-pointer ${
+                  confirmModal.variant === 'danger'
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : 'bg-[#337ab7] hover:bg-[#286090]'
+                }`}
+              >
+                {confirmModal.confirmLabel || 'Confirm'}
+              </button>
+            </div>
           </div>
         </div>
       )}

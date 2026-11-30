@@ -58,6 +58,14 @@ const AddBook = () => {
     // Safe Draft Save State & Key
     const DRAFT_KEY = 'ps_library_add_book_draft';
     const [hasDraft, setHasDraft] = useState(false);
+    const [confirmDiscardDraft, setConfirmDiscardDraft] = useState(false);
+
+    // In-web notification banner state (replaces native browser alert/confirm)
+    const [webNotice, setWebNotice] = useState({ type: '', text: '' });
+
+    const showNotice = (type, text) => {
+        setWebNotice({ type, text });
+    };
 
     // ISBN existence check state
     const [isbnCheckResult, setIsbnCheckResult] = useState(null);
@@ -121,22 +129,21 @@ const AddBook = () => {
                 if (draft.image !== undefined) setImage(draft.image);
                 if (draft.uploadedImageUrl !== undefined) setUploadedImageUrl(draft.uploadedImageUrl);
                 if (draft.location !== undefined) setLocation(draft.location);
-                alert('Draft book information restored successfully!');
+                showNotice('success', 'Draft book information restored successfully.');
             }
         } catch (e) {
-            alert('Could not restore saved draft.');
+            showNotice('error', 'Could not restore saved draft.');
         }
     };
 
     const discardDraft = () => {
-        if (window.confirm('Are you sure you want to permanently delete your saved draft? This action cannot be undone.')) {
-            try {
-                localStorage.removeItem(DRAFT_KEY);
-                setHasDraft(false);
-                alert('Saved draft has been deleted.');
-            } catch (e) {
-                console.error('Error discarding draft:', e);
-            }
+        try {
+            localStorage.removeItem(DRAFT_KEY);
+            setHasDraft(false);
+            setConfirmDiscardDraft(false);
+            showNotice('info', 'Saved draft has been deleted.');
+        } catch (e) {
+            console.error('Error discarding draft:', e);
         }
     };
 
@@ -309,17 +316,6 @@ const AddBook = () => {
         }
     };
 
-    const generateSuxRange = (count) => {
-        setSuxList(prev => {
-            const next = [...prev];
-            for (let i = 1; i <= count; i++) {
-                const code = String(i);
-                if (!next.includes(code)) next.push(code);
-            }
-            return next;
-        });
-    };
-
     const addTag = (value) => {
         const parts = value.split(',').map(s => s.trim()).filter(Boolean);
         if (parts.length === 0) return;
@@ -450,12 +446,13 @@ const AddBook = () => {
     }, []);
 
     const newbook = async () => {
+        setWebNotice({ type: '', text: '' });
         if (!title.trim()) {
-            alert('Please enter a volume title.');
+            showNotice('error', 'Please enter a volume title.');
             return;
         }
         if (!bookIdp1.trim()) {
-            alert('Please enter a Base ISBN identifier.');
+            showNotice('error', 'Please enter a Base ISBN identifier.');
             return;
         }
 
@@ -470,9 +467,8 @@ const AddBook = () => {
             setSuxInput('');
         }
 
-        if (finalSuxList.length === 0) {
-            finalSuxList = ['1']; // Default copy suffix if none specified
-        }
+        // If no SUX code was entered, register a single copy without requiring a SUX suffix
+        const copiesToRegister = finalSuxList.length > 0 ? finalSuxList : [''];
 
         setLoading(true);
         setLoadingStatus('Preparing image asset...');
@@ -483,7 +479,7 @@ const AddBook = () => {
             if (!imageUrl) {
                 setLoading(false);
                 setLoadingStatus('');
-                alert('Failed to upload image to ImgBB. Please check your API key.');
+                showNotice('error', 'Failed to upload image to ImgBB. Please check your API key.');
                 return;
             }
         }
@@ -491,10 +487,14 @@ const AddBook = () => {
         let successCount = 0;
         let failCount = 0;
 
-        for (let i = 0; i < finalSuxList.length; i++) {
-            const suxCode = finalSuxList[i];
-            const bid = `${bookIdp1.trim()}-${suxCode}`;
-            setLoadingStatus(`Registering Copy ${i + 1} of ${finalSuxList.length} (SUX: ${suxCode})...`);
+        for (let i = 0; i < copiesToRegister.length; i++) {
+            const suxCode = copiesToRegister[i];
+            const bid = suxCode ? `${bookIdp1.trim()}-${suxCode}` : bookIdp1.trim();
+            setLoadingStatus(
+                suxCode
+                    ? `Registering Copy ${i + 1} of ${copiesToRegister.length} (SUX: ${suxCode})...`
+                    : 'Registering book into catalog...'
+            );
 
             try {
                 const response = await fetch(`${API_BASE_URL}/books`, {
@@ -532,14 +532,21 @@ const AddBook = () => {
         setLoadingStatus('');
 
         if (successCount > 0) {
-            if (isSubAdmin) {
-                alert(`Successfully submitted ${successCount} ${successCount === 1 ? 'copy' : 'copies'} of "${title}"! It has been sent to the Admin Pending Approval queue.`);
-            } else {
-                alert(`Successfully registered ${successCount} ${successCount === 1 ? 'copy' : 'copies'} of "${title}" into the catalog!${failCount > 0 ? ` (${failCount} failed)` : ''}`);
-            }
+            const addedTitle = title;
             clean();
+            if (isSubAdmin) {
+                showNotice(
+                    'success',
+                    `Successfully submitted ${successCount} ${successCount === 1 ? 'copy' : 'copies'} of "${addedTitle}"! Sent to the Admin Pending Approval queue.`
+                );
+            } else {
+                showNotice(
+                    'success',
+                    `Successfully registered ${successCount} ${successCount === 1 ? 'copy' : 'copies'} of "${addedTitle}" into the catalog!${failCount > 0 ? ` (${failCount} failed)` : ''}`
+                );
+            }
         } else {
-            alert('Failed to register book copies. Please check backend network connection.');
+            showNotice('error', 'Failed to register book copies. Verify that the SUX barcode does not already exist.');
         }
     }
     return (
@@ -573,25 +580,69 @@ const AddBook = () => {
                         </button>
                     </div>
                     <div className="flex items-center gap-2 pt-1 border-t border-purple-500/20">
-                        <button
-                            type="button"
-                            onClick={() => { restoreDraft(); setHasDraft(false); }}
-                            className="flex-1 bg-purple-600 hover:bg-purple-500 text-white font-black text-xs py-2 px-3 rounded-xl shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                            ⚡ Restore Saved Draft
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => { discardDraft(); }}
-                            className="bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 font-bold text-xs py-2 px-3 rounded-xl border border-rose-500/30 transition-all flex items-center justify-center cursor-pointer"
-                        >
-                            🗑️ Delete
-                        </button>
+                        {!confirmDiscardDraft ? (
+                            <>
+                                <button
+                                    type="button"
+                                    onClick={() => { restoreDraft(); setHasDraft(false); }}
+                                    className="flex-1 bg-purple-600 hover:bg-purple-500 text-white font-black text-xs py-2 px-3 rounded-xl shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                                >
+                                    ⚡ Restore Saved Draft
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setConfirmDiscardDraft(true)}
+                                    className="bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 font-bold text-xs py-2 px-3 rounded-xl border border-rose-500/30 transition-all flex items-center justify-center cursor-pointer"
+                                >
+                                    🗑️ Delete
+                                </button>
+                            </>
+                        ) : (
+                            <div className="w-full flex items-center justify-between gap-2">
+                                <span className="text-[11px] text-rose-300 font-semibold">Delete draft permanently?</span>
+                                <div className="flex items-center gap-1.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => setConfirmDiscardDraft(false)}
+                                        className="px-2.5 py-1 rounded-lg bg-gray-800 text-gray-300 text-xs font-semibold cursor-pointer"
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={discardDraft}
+                                        className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+                                    >
+                                        Confirm Delete
+                                    </button>
+                                </div>
+                            </div>
+                        )}
                     </div>
                 </div>
             )}
 
             <div className='max-w-4xl w-full bg-gray-900/40 backdrop-blur-2xl p-8 md:p-12 rounded-[3rem] border border-gray-800/50 shadow-2xl'>
+                {webNotice.text && (
+                    <div
+                        className={`mb-6 p-4 rounded-xl border text-xs font-semibold flex items-center justify-between gap-3 ${
+                            webNotice.type === 'success'
+                                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                                : webNotice.type === 'error'
+                                ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                                : 'bg-blue-500/15 border-blue-500/40 text-blue-300'
+                        }`}
+                    >
+                        <span>{webNotice.text}</span>
+                        <button
+                            type="button"
+                            onClick={() => setWebNotice({ type: '', text: '' })}
+                            className="text-current opacity-75 hover:opacity-100 px-1.5 cursor-pointer"
+                        >
+                            ✕
+                        </button>
+                    </div>
+                )}
 
                 {isSubAdmin && (
                     <div className="mb-8 p-5 rounded-3xl bg-amber-500/10 border border-amber-500/30 text-amber-300 flex items-start gap-4">
@@ -788,36 +839,10 @@ const AddBook = () => {
                                         ))}
                                         {suxList.length === 0 && (
                                             <p className='text-[10px] text-[var(--text-muted)] px-1 py-0.5'>
-                                                Type individual codes, comma-separated, or use ranges like <span className='text-[#337ab7] font-mono font-bold'>1-5</span> to add multiple copy suffixes.
+                                                Enter the book copy SUX code(s) above (comma-separated or range like <span className='text-[#337ab7] font-mono font-bold'>1-5</span>).
                                             </p>
                                         )}
                                     </div>
-                                </div>
-
-                                {/* Quick SUX Range Generator */}
-                                <div className='flex items-center gap-2 pt-1'>
-                                    <span className='text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]'>Quick Add Range:</span>
-                                    <button
-                                        type="button"
-                                        onClick={() => generateSuxRange(3)}
-                                        className='px-2.5 py-1 bg-[var(--bg-secondary)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-[10px] font-semibold rounded border border-[var(--border-color)] transition-colors cursor-pointer'
-                                    >
-                                        1..3
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => generateSuxRange(5)}
-                                        className='px-2.5 py-1 bg-[var(--bg-secondary)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-[10px] font-semibold rounded border border-[var(--border-color)] transition-colors cursor-pointer'
-                                    >
-                                        1..5
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => generateSuxRange(10)}
-                                        className='px-2.5 py-1 bg-[var(--bg-secondary)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-[10px] font-semibold rounded border border-[var(--border-color)] transition-colors cursor-pointer'
-                                    >
-                                        1..10
-                                    </button>
                                 </div>
                             </div>
                         </div>

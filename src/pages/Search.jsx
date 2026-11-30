@@ -412,7 +412,16 @@ const Search = () => {
       const isBorrowedByMe = activeLoanSet.has(id) || activeLoanSet.has(bid);
       const isArchived = archivedSet.has(id) || archivedSet.has(bid);
 
-      const rating = userRatings[id] || userRatings[bid] || computeDefaultRating(book);
+      const reviewsList = Array.isArray(book.reviews) ? book.reviews : [];
+      const reviewCount = reviewsList.length;
+      const avgRating =
+        reviewCount > 0
+          ? Math.round(
+              (reviewsList.reduce((acc, r) => acc + (Number(r.rating) || 0), 0) / reviewCount) *
+                10
+            ) / 10
+          : 0;
+      const rating = Math.round(avgRating);
       const copyCount = Number(book.copyCount) || 1;
       const language = detectLanguage(book);
       const publisher =
@@ -439,6 +448,8 @@ const Search = () => {
         isBorrowedByMe,
         isArchived,
         rating,
+        avgRating,
+        reviewCount,
         copyCount,
         language,
         publisher,
@@ -2104,19 +2115,22 @@ const Search = () => {
                         {book.author}
                       </button>
 
-                      {/* Interactive 5-Star Rating Row */}
-                      <div className="flex items-center gap-0.5 mt-1.5">
-                        {[1, 2, 3, 4, 5].map((star) => {
-                          const filled = star <= book.rating;
-                          return (
-                            <button
-                              key={star}
-                              type="button"
-                              onClick={(e) => handleSetRating(book, star, e)}
-                              className="cursor-pointer focus:outline-none"
-                            >
+                      {/* Read-Only Post-Return Student Rating & Comment Count */}
+                      <div
+                        className="flex items-center gap-1 mt-1.5"
+                        title={
+                          book.reviewCount > 0
+                            ? `${book.avgRating}/5 from ${book.reviewCount} returned student review(s)`
+                            : 'Ratings & comments are added by students after returning the book'
+                        }
+                      >
+                        <div className="flex items-center gap-0.5">
+                          {[1, 2, 3, 4, 5].map((star) => {
+                            const filled = star <= book.rating;
+                            return (
                               <Star
-                                className={`w-3.5 h-3.5 transition-transform hover:scale-125 ${
+                                key={star}
+                                className={`w-3.5 h-3.5 ${
                                   filled
                                     ? isLight
                                       ? 'fill-slate-600 text-slate-600'
@@ -2126,9 +2140,14 @@ const Search = () => {
                                     : 'text-gray-700'
                                 }`}
                               />
-                            </button>
-                          );
-                        })}
+                            );
+                          })}
+                        </div>
+                        {book.reviewCount > 0 && (
+                          <span className="text-[10px] font-mono text-[var(--text-secondary)]">
+                            ({book.reviewCount})
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>

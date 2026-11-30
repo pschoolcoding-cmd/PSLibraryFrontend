@@ -16,7 +16,9 @@ import {
   Bookmark,
   Calendar,
   AlertCircle,
-  ExternalLink
+  ExternalLink,
+  Star,
+  MessageSquare
 } from 'lucide-react';
 
 export default function AccountDashboard() {
@@ -27,6 +29,7 @@ export default function AccountDashboard() {
     updateProfile,
     returnBook,
     cancelBorrowRequest,
+    submitBookReview,
     createStudentAccount,
     isAdmin,
     isLibrarian,
@@ -46,6 +49,41 @@ export default function AccountDashboard() {
   const [updateMessage, setUpdateMessage] = useState({ type: '', text: '' });
   const [updating, setUpdating] = useState(false);
   const [returningId, setReturningId] = useState(null);
+
+  // Returned Book Review (Rating & Comment) state
+  const [activeReviewBookId, setActiveReviewBookId] = useState(null);
+  const [reviewStars, setReviewStars] = useState(5);
+  const [reviewText, setReviewText] = useState('');
+  const [submittingReview, setSubmittingReview] = useState(false);
+
+  const handlePublishReturnedReview = async (e, bookId) => {
+    e.preventDefault();
+    if (!reviewText.trim()) {
+      setUpdateMessage({ type: 'error', text: 'Please enter a comment for your review.' });
+      return;
+    }
+    try {
+      setSubmittingReview(true);
+      await submitBookReview(bookId, {
+        rating: reviewStars,
+        comment: reviewText.trim()
+      });
+      setUpdateMessage({
+        type: 'success',
+        text: 'Your star rating and comment have been published on the book record!'
+      });
+      setActiveReviewBookId(null);
+      setReviewText('');
+      setReviewStars(5);
+    } catch (err) {
+      setUpdateMessage({
+        type: 'error',
+        text: err.message || 'Failed to publish rating and comment'
+      });
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
 
   // Admin student account creation state
   const [studentForm, setStudentForm] = useState({
@@ -137,14 +175,18 @@ export default function AccountDashboard() {
 
   const handleReturnBook = async (bookId) => {
     if (!canManageCirculation) {
-      alert('Only a Librarian or Super Admin can mark returned books as in the shelves.');
+      setUpdateMessage({
+        type: 'error',
+        text: 'Only a Librarian or Super Admin can mark returned books as in the shelves.'
+      });
       return;
     }
     try {
       setReturningId(bookId);
       await returnBook(bookId);
+      setUpdateMessage({ type: 'success', text: 'Book marked as returned in shelves.' });
     } catch (err) {
-      alert(err.message || 'Failed to return book');
+      setUpdateMessage({ type: 'error', text: err.message || 'Failed to return book' });
     } finally {
       setReturningId(null);
     }
@@ -154,8 +196,9 @@ export default function AccountDashboard() {
     try {
       setReturningId(bookId);
       await cancelBorrowRequest(bookId);
+      setUpdateMessage({ type: 'success', text: 'Borrow request cancelled.' });
     } catch (err) {
-      alert(err.message || 'Failed to cancel request');
+      setUpdateMessage({ type: 'error', text: err.message || 'Failed to cancel request' });
     } finally {
       setReturningId(null);
     }
@@ -170,6 +213,31 @@ export default function AccountDashboard() {
       <Navbar />
 
       <main className="max-w-6xl mx-auto px-4 sm:px-8 py-24 w-full flex-1 relative z-10">
+        {updateMessage.text && (
+          <div
+            className={`mb-5 p-4 rounded-xl text-xs font-semibold flex items-center justify-between gap-3 border ${
+              updateMessage.type === 'success'
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                : 'bg-rose-500/10 border-rose-500/30 text-rose-400'
+            }`}
+          >
+            <div className="flex items-center gap-2.5">
+              {updateMessage.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0" />
+              )}
+              <span>{updateMessage.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setUpdateMessage({ type: '', text: '' })}
+              className="opacity-75 hover:opacity-100 px-1.5 cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+        )}
         
         {/* PROFILE BANNER CARD */}
         <div className="bg-[var(--bg-elevated)] border border-[var(--border-color)] rounded-lg p-6 sm:p-8 shadow-xs relative overflow-hidden mb-6">
@@ -497,6 +565,139 @@ export default function AccountDashboard() {
                     )}
                   </div>
                 ))}
+              </div>
+            )}
+
+            {/* Returned Books — Leave Rating & Comment Section */}
+            {returnedLoans.length > 0 && (
+              <div className="pt-6 border-t border-gray-800 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-base font-black font-[Outfit] uppercase italic tracking-tight flex items-center gap-2 text-emerald-400">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+                    Returned Books — Leave Rating &amp; Comment ({returnedLoans.length})
+                  </h3>
+                  <span className="text-xs text-gray-400">
+                    Share your rating and review for books you have returned
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {returnedLoans.map((item, idx) => {
+                    const targetBookId = item.copyBid || item.bookId;
+                    const isReviewOpen = activeReviewBookId === `${targetBookId}-${idx}`;
+                    return (
+                      <div
+                        key={`${targetBookId}-${item.borrowedDate || idx}`}
+                        className="bg-[#0f0f14] border border-gray-800 p-5 rounded-2xl space-y-4 shadow-lg"
+                      >
+                        <div className="flex gap-4 items-center justify-between">
+                          <div
+                            onClick={() => navigate(`/book/${targetBookId}`)}
+                            className="flex items-center gap-4 cursor-pointer min-w-0"
+                          >
+                            {item.image ? (
+                              <img
+                                src={item.image}
+                                alt={item.bookName}
+                                className="w-14 h-18 object-cover rounded-xl border border-gray-800 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-14 h-18 bg-emerald-950/40 border border-emerald-800/40 rounded-xl flex items-center justify-center text-emerald-400 shrink-0">
+                                <BookOpen className="w-5 h-5" />
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <h4 className="font-bold text-white font-[Outfit] line-clamp-1">
+                                {item.bookName}
+                              </h4>
+                              <p className="text-xs text-gray-400 mt-0.5 truncate">{item.author}</p>
+                              <span className="inline-block mt-2 px-2.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-[10px] text-emerald-400 font-bold uppercase tracking-wider">
+                                Returned to Shelves
+                              </span>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isReviewOpen) {
+                                setActiveReviewBookId(null);
+                              } else {
+                                setActiveReviewBookId(`${targetBookId}-${idx}`);
+                                setReviewStars(5);
+                                setReviewText('');
+                              }
+                            }}
+                            className="bg-blue-600/15 hover:bg-blue-600 border border-blue-500/30 text-blue-400 hover:text-white font-bold text-xs px-3.5 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            <span>{isReviewOpen ? 'Close' : 'Rate & Comment'}</span>
+                          </button>
+                        </div>
+
+                        {isReviewOpen && (
+                          <form
+                            onSubmit={(e) => handlePublishReturnedReview(e, targetBookId)}
+                            className="pt-3 border-t border-gray-800 space-y-3"
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-bold text-gray-300">
+                                Select Star Rating:
+                              </span>
+                              <div className="flex items-center gap-1">
+                                {[1, 2, 3, 4, 5].map((st) => (
+                                  <button
+                                    key={st}
+                                    type="button"
+                                    onClick={() => setReviewStars(st)}
+                                    className="p-0.5 cursor-pointer"
+                                  >
+                                    <Star
+                                      className={`w-4 h-4 ${
+                                        st <= reviewStars
+                                          ? 'fill-amber-400 text-amber-400'
+                                          : 'text-gray-600'
+                                      }`}
+                                    />
+                                  </button>
+                                ))}
+                                <span className="ml-1 text-xs font-mono font-bold text-amber-400">
+                                  {reviewStars}/5
+                                </span>
+                              </div>
+                            </div>
+
+                            <textarea
+                              rows={3}
+                              value={reviewText}
+                              onChange={(e) => setReviewText(e.target.value)}
+                              placeholder="Write your comment about this book..."
+                              className="w-full bg-[#14141a] border border-gray-800 focus:border-blue-500 text-white text-xs rounded-xl p-3 outline-none resize-none"
+                              required
+                            />
+
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setActiveReviewBookId(null)}
+                                className="px-3 py-1.5 rounded-lg bg-gray-800 text-gray-300 text-xs font-semibold cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="submit"
+                                disabled={submittingReview}
+                                className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
+                              >
+                                {submittingReview ? 'Publishing...' : 'Publish Review'}
+                              </button>
+                            </div>
+                          </form>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>

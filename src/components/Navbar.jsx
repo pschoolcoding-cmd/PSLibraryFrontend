@@ -14,7 +14,8 @@ import {
   Sparkles,
   Sun,
   Moon,
-  Check
+  Check,
+  Database
 } from 'lucide-react';
 
 const FlagIcon = ({ code, className = 'w-4 h-3 rounded-[2px] shrink-0 border border-black/10' }) => {
@@ -55,7 +56,7 @@ const FlagIcon = ({ code, className = 'w-4 h-3 rounded-[2px] shrink-0 border bor
 export default function Navbar() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { reader, logout, isAuthenticated, isAdmin, canAccessAdminPanel, canManageCirculation } = useAuth();
+  const { reader, logout, isAuthenticated, isAdmin, canAccessAdminPanel, canAccessHistoryDatabase } = useAuth();
   const {
     isDay,
     toggleTheme,
@@ -113,7 +114,7 @@ export default function Navbar() {
           className="flex items-center gap-2.5 cursor-pointer group select-none shrink-0"
         >
           <div className="w-8 h-8 rounded bg-[var(--accent-primary-subtle)] border border-[var(--border-color)] flex items-center justify-center group-hover:border-[var(--accent-primary)] transition-colors">
-            <BookOpen className="w-4 h-4 text-[var(--accent-primary)]" />
+            <img src="public/icon.ico" alt="logo" />
           </div>
           <span className="font-bold tracking-tight text-base uppercase text-[var(--text-primary)]">
             {t('nav.brandName', 'PS Library')}
@@ -150,18 +151,18 @@ export default function Navbar() {
 
           {canAccessAdminPanel && (
             <>
-              {canManageCirculation && (
+              {canAccessHistoryDatabase && (
                 <button
                   type="button"
-                  onClick={() => navigate('/admin?tab=taken-books')}
+                  onClick={() => navigate('/history')}
                   className={`text-xs font-semibold px-3 py-1.5 rounded transition-colors flex items-center gap-1.5 cursor-pointer ${
-                    location.search.includes('tab=taken-books')
+                    isActive('/history') || isActive('/admin/history')
                       ? 'bg-[var(--accent-teal)] text-white'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                   }`}
                 >
-                  <BookOpen className="w-3.5 h-3.5" />
-                  <span>{t('nav.takenBooks', 'Taken Books')}</span>
+                  <Database className="w-3.5 h-3.5" />
+                  <span>{t('nav.historyDatabase', 'History Database')}</span>
                 </button>
               )}
 
@@ -334,6 +335,20 @@ export default function Navbar() {
                       </div>
                       {getRoleBadge(reader?.role)}
                     </div>
+
+                    {canAccessHistoryDatabase && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDropdownOpen(false);
+                          navigate('/history');
+                        }}
+                        className="w-full text-left px-3 py-2 rounded text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors flex items-center gap-2.5 mb-1 cursor-pointer"
+                      >
+                        <Database className="w-4 h-4 text-[var(--accent-teal)]" />
+                        <span>{t('nav.historyDatabase', 'History Database')}</span>
+                      </button>
+                    )}
 
                     {canAccessAdminPanel && (
                       <button

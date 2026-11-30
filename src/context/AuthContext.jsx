@@ -315,6 +315,27 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
+  // Submit Rating & Comment after Returning a Book (Student Action)
+  const submitBookReview = async (bookId, { rating, comment }) => {
+    if (!token) throw new Error('Please log in to leave a rating and comment');
+    const response = await fetch(`${API_BASE_URL}/books/${encodeURIComponent(bookId)}/reviews`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`,
+        'x-requester-id': reader?._id || '',
+        'x-requester-role': reader?.role || ''
+      },
+      body: JSON.stringify({ rating, comment })
+    });
+
+    const data = await response.json();
+    if (!response.ok || !data.success) {
+      throw new Error(data.error || data.message || 'Failed to submit rating and comment');
+    }
+    return data;
+  };
+
   // Toggle Favorite Book
   const toggleFavorite = async (bookId) => {
     if (!token) throw new Error('Please log in to save favorite books');
@@ -359,6 +380,7 @@ export const AuthProvider = ({ children }) => {
         giveBookToStudent,
         markBookReturnedToShelf,
         returnBook,
+        submitBookReview,
         toggleFavorite,
         isSuperAdmin: ['superadmin', 'librarian'].includes(reader?.role),
         isLibrarian: reader?.role === 'librarian',
@@ -367,6 +389,7 @@ export const AuthProvider = ({ children }) => {
         isStaff: ['superadmin', 'admin', 'librarian', 'subadmin'].includes(reader?.role),
         canAccessAdminPanel: ['superadmin', 'admin', 'librarian', 'subadmin'].includes(reader?.role),
         canManageCirculation: ['superadmin', 'librarian'].includes(reader?.role),
+        canAccessHistoryDatabase: ['superadmin', 'librarian'].includes(reader?.role),
         canManageRoles: ['superadmin', 'librarian'].includes(reader?.role),
         canApproveBooks: ['superadmin', 'admin', 'librarian'].includes(reader?.role),
         canAddBooks: ['superadmin', 'admin', 'librarian', 'subadmin'].includes(reader?.role),
