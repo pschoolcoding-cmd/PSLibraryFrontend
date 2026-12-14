@@ -1,40 +1,23 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Html5Qrcode } from 'html5-qrcode';
 import Navbar from '../components/Navbar';
 import { useAuth } from '../context/AuthContext';
+import { BookOpen, LayoutDashboard, ExternalLink, ArrowLeft } from 'lucide-react';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'https://pslibrarybackend.onrender.com';
 const API_KEY = import.meta.env.VITE_API_KEY || 'supersecret';
 
 const AddBook = () => {
+    const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
     const { isAdmin, isSubAdmin, canAccessAdminPanel, reader, isAuthenticated } = useAuth();
 
-    if (!canAccessAdminPanel) {
-        return (
-            <div className="min-h-screen bg-[#030303] text-white flex flex-col justify-between">
-                <Navbar />
-                <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
-                    <div className="w-16 h-16 rounded-3xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 mb-4">
-                        <span className="text-2xl">🔒</span>
-                    </div>
-                    <h2 className="text-2xl font-black font-[Outfit] uppercase italic mb-2 text-amber-400">
-                        Staff Access Only
-                    </h2>
-                    <p className="text-gray-400 text-sm max-w-md mb-6">
-                        The Add Book catalog management page is reserved exclusively for registered staff administrators and subadmins. Readers may browse, search, and borrow from the public catalog.
-                    </p>
-                    <a
-                        href="/search"
-                        className="bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-xs uppercase tracking-wider px-6 py-3.5 rounded-xl shadow-lg shadow-blue-600/30 transition-all"
-                    >
-                        Browse Catalog Instead
-                    </a>
-                </div>
-            </div>
-        );
-    }
+    const paramIsbnRaw = searchParams.get('isbn') || searchParams.get('bid') || '';
+    const paramBaseIsbn = paramIsbnRaw ? paramIsbnRaw.split('-')[0].trim() : '';
+    const paramBookId = searchParams.get('bookId') || '';
 
-    const [bookIdp1, setBookIdp1] = useState('');
+    const [bookIdp1, setBookIdp1] = useState(paramBaseIsbn);
     const [suxInput, setSuxInput] = useState('');
     const [suxList, setSuxList] = useState([]);
     const [title, setTitle] = useState('');
@@ -62,6 +45,7 @@ const AddBook = () => {
 
     // In-web notification banner state (replaces native browser alert/confirm)
     const [webNotice, setWebNotice] = useState({ type: '', text: '' });
+    const [lastAddedBook, setLastAddedBook] = useState(null);
 
     const showNotice = (type, text) => {
         setWebNotice({ type, text });
@@ -71,8 +55,9 @@ const AddBook = () => {
     const [isbnCheckResult, setIsbnCheckResult] = useState(null);
     const [isbnChecking, setIsbnChecking] = useState(false);
 
-    // Check if a saved draft exists on mount ONLY (shows banner only on reload)
+    // Check if a saved draft exists on mount ONLY (skip popup when prefilling an existing book via ?isbn=)
     React.useEffect(() => {
+        if (paramBaseIsbn) return;
         try {
             const saved = localStorage.getItem(DRAFT_KEY);
             if (saved) {
@@ -84,7 +69,7 @@ const AddBook = () => {
         } catch (e) {
             console.error('Error checking saved draft:', e);
         }
-    }, []);
+    }, [paramBaseIsbn]);
 
     // Auto-save form fields to localStorage silently as user edits
     React.useEffect(() => {
@@ -147,8 +132,8 @@ const AddBook = () => {
         }
     };
 
-    // Check ISBN existence in catalog on blur or scan
-    const checkIsbnStatus = async (val) => {
+    // Check ISBN existence in catalog on blur, scan, or URL ?isbn= prefill
+    const checkIsbnStatus = async (val, { autoFill = false } = {}) => {
         const targetIsbn = val !== undefined ? val : bookIdp1;
         if (!targetIsbn || targetIsbn.trim().length < 3) {
             setIsbnCheckResult(null);
@@ -160,6 +145,26 @@ const AddBook = () => {
             if (res.ok) {
                 const data = await res.json();
                 setIsbnCheckResult(data);
+                if (autoFill && data?.exists && data?.book) {
+                    const existingBook = data.book;
+                    if (existingBook.name) setTitle((prev) => prev || existingBook.name);
+                    if (existingBook.author) setAuthor((prev) => prev || existingBook.author);
+                    if (existingBook.description) setDescription((prev) => prev || existingBook.description);
+                    if (existingBook.image) {
+                        setImage((prev) => prev || existingBook.image);
+                        setUploadedImageUrl((prev) => prev || existingBook.image);
+                        setImageStatus((prev) => prev || 'done');
+                    }
+                    if (existingBook.genre) {
+                        let parsedGenre = [];
+                        if (Array.isArray(existingBook.genre)) parsedGenre = existingBook.genre;
+                        else if (typeof existingBook.genre === 'object') parsedGenre = Object.values(existingBook.genre).filter(Boolean);
+                        else if (typeof existingBook.genre === 'string') parsedGenre = existingBook.genre.split(',').map(s => s.trim()).filter(Boolean);
+                        if (parsedGenre.length > 0) {
+                            setTags((prev) => (prev && prev.length > 0 ? prev : parsedGenre));
+                        }
+                    }
+                }
             } else {
                 setIsbnCheckResult(null);
             }
@@ -170,6 +175,16 @@ const AddBook = () => {
             setIsbnChecking(false);
         }
     };
+
+    // When navigated from View Book or Admin Panel with ?isbn=..., prefill base ISBN & metadata automatically
+    useEffect(() => {
+        if (!paramBaseIsbn) return;
+        void Promise.resolve().then(() => {
+            setBookIdp1(paramBaseIsbn);
+            return checkIsbnStatus(paramBaseIsbn, { autoFill: true });
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [paramBaseIsbn]);
 
     // Autofill metadata from existing book record if found
     const autofillExistingBook = (existingBook) => {
@@ -486,6 +501,7 @@ const AddBook = () => {
 
         let successCount = 0;
         let failCount = 0;
+        let firstCreatedBook = null;
 
         for (let i = 0; i < copiesToRegister.length; i++) {
             const suxCode = copiesToRegister[i];
@@ -518,6 +534,10 @@ const AddBook = () => {
                 });
 
                 if (response.ok) {
+                    const created = await response.json().catch(() => null);
+                    if (!firstCreatedBook) {
+                        firstCreatedBook = created || { bid };
+                    }
                     successCount++;
                 } else {
                     failCount++;
@@ -533,6 +553,12 @@ const AddBook = () => {
 
         if (successCount > 0) {
             const addedTitle = title;
+            const addedBaseIsbn = bookIdp1.trim();
+            setLastAddedBook({
+                id: firstCreatedBook?._id || firstCreatedBook?.bid || addedBaseIsbn,
+                baseIsbn: addedBaseIsbn,
+                name: addedTitle
+            });
             clean();
             if (isSubAdmin) {
                 showNotice(
@@ -549,6 +575,39 @@ const AddBook = () => {
             showNotice('error', 'Failed to register book copies. Verify that the SUX barcode does not already exist.');
         }
     }
+
+    if (!canAccessAdminPanel) {
+        return (
+            <div className="min-h-screen bg-[#030303] text-white flex flex-col justify-between">
+                <Navbar />
+                <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
+                    <div className="w-16 h-16 rounded-3xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 mb-4">
+                        <span className="text-2xl">🔒</span>
+                    </div>
+                    <h2 className="text-2xl font-black font-[Outfit] uppercase italic mb-2 text-amber-400">
+                        Staff Access Only
+                    </h2>
+                    <p className="text-gray-400 text-sm max-w-md mb-6">
+                        The Add Book catalog management page is reserved exclusively for registered staff administrators and subadmins. Readers may browse, search, and borrow from the public catalog.
+                    </p>
+                    <a
+                        href="/search"
+                        className="bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-xs uppercase tracking-wider px-6 py-3.5 rounded-xl shadow-lg shadow-blue-600/30 transition-all"
+                    >
+                        Browse Catalog Instead
+                    </a>
+                </div>
+            </div>
+        );
+    }
+
+    const activeViewBookId =
+        (isbnCheckResult?.exists && (isbnCheckResult.book?._id || isbnCheckResult.book?.bid)) ||
+        paramBookId ||
+        '';
+    const activeBaseIsbnForLinks = bookIdp1.trim() || paramBaseIsbn;
+    const adminTargetTab =
+        isbnCheckResult?.exists && isbnCheckResult.book?.isApproved === false ? 'pending' : 'books';
     return (
         <div className='min-h-screen w-full bg-[#030712] text-white pt-24 pb-12 px-4 md:px-12 flex items-center justify-center font-[Inter] relative'>
             <Navbar />
@@ -625,7 +684,7 @@ const AddBook = () => {
             <div className='max-w-4xl w-full bg-gray-900/40 backdrop-blur-2xl p-8 md:p-12 rounded-[3rem] border border-gray-800/50 shadow-2xl'>
                 {webNotice.text && (
                     <div
-                        className={`mb-6 p-4 rounded-xl border text-xs font-semibold flex items-center justify-between gap-3 ${
+                        className={`mb-6 p-4 rounded-xl border text-xs font-semibold flex flex-wrap items-center justify-between gap-3 ${
                             webNotice.type === 'success'
                                 ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
                                 : webNotice.type === 'error'
@@ -633,7 +692,33 @@ const AddBook = () => {
                                 : 'bg-blue-500/15 border-blue-500/40 text-blue-300'
                         }`}
                     >
-                        <span>{webNotice.text}</span>
+                        <div className="flex flex-wrap items-center gap-3">
+                            <span>{webNotice.text}</span>
+                            {webNotice.type === 'success' && lastAddedBook && (
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => navigate(`/book/${encodeURIComponent(lastAddedBook.id)}`)}
+                                        className="px-2.5 py-1 rounded bg-[#337ab7] hover:bg-[#286090] text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                        <BookOpen className="w-3 h-3" />
+                                        <span>View Book Page</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            navigate(
+                                                `/admin?tab=${isSubAdmin ? 'pending' : 'books'}&q=${encodeURIComponent(lastAddedBook.baseIsbn)}`
+                                            )
+                                        }
+                                        className="px-2.5 py-1 rounded bg-[#3b9c88] hover:bg-[#318473] text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                        <LayoutDashboard className="w-3 h-3" />
+                                        <span>Open in Admin Panel</span>
+                                    </button>
+                                </div>
+                            )}
+                        </div>
                         <button
                             type="button"
                             onClick={() => setWebNotice({ type: '', text: '' })}
@@ -661,8 +746,42 @@ const AddBook = () => {
                         <p className='text-[#3b9c88] text-[10px] font-bold uppercase tracking-widest mb-1'>Administration</p>
                         <h1 className='text-2xl font-bold tracking-tight text-[var(--text-primary)]'>New Catalog Entry</h1>
                     </div>
-                    <div className='bg-[#337ab7]/15 text-[#337ab7] px-3 py-1.5 rounded-md text-[10px] font-bold tracking-wider border border-[#337ab7]/30'>
-                        {isSubAdmin ? 'SUBADMIN INTAKE' : 'SECURE ADDITION'}
+                    <div className='flex flex-wrap items-center gap-2'>
+                        {activeViewBookId && (
+                            <button
+                                type="button"
+                                onClick={() => navigate(`/book/${encodeURIComponent(activeViewBookId)}`)}
+                                className='cw-btn px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer'
+                            >
+                                <BookOpen className='w-3.5 h-3.5 text-[#337ab7]' />
+                                <span>View Book Page</span>
+                            </button>
+                        )}
+                        <button
+                            type="button"
+                            onClick={() =>
+                                navigate(
+                                    activeBaseIsbnForLinks
+                                        ? `/admin?tab=${adminTargetTab}&q=${encodeURIComponent(activeBaseIsbnForLinks)}`
+                                        : '/admin'
+                                )
+                            }
+                            className='cw-btn px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer'
+                        >
+                            <LayoutDashboard className='w-3.5 h-3.5 text-[#3b9c88]' />
+                            <span>{activeBaseIsbnForLinks ? 'That Book in Admin' : 'Admin Panel'}</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => navigate('/search')}
+                            className='cw-btn px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer'
+                        >
+                            <ArrowLeft className='w-3.5 h-3.5' />
+                            <span>Catalogue</span>
+                        </button>
+                        <div className='bg-[#337ab7]/15 text-[#337ab7] px-3 py-1.5 rounded-md text-[10px] font-bold tracking-wider border border-[#337ab7]/30'>
+                            {isSubAdmin ? 'SUBADMIN INTAKE' : 'SECURE ADDITION'}
+                        </div>
                     </div>
                 </div>
 
@@ -767,13 +886,41 @@ const AddBook = () => {
                                                     </p>
                                                 </div>
                                             </div>
-                                            <button
-                                                type="button"
-                                                onClick={() => autofillExistingBook(isbnCheckResult.book)}
-                                                className="self-start bg-amber-500 hover:bg-amber-600 text-white font-semibold text-xs px-3 py-1.5 rounded-md transition-colors cursor-pointer flex items-center gap-1.5 mt-1"
-                                            >
-                                                ⚡ Autofill Details from Existing Copy
-                                            </button>
+                                            <div className="flex flex-wrap items-center gap-2 mt-1">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => autofillExistingBook(isbnCheckResult.book)}
+                                                    className="bg-amber-500 hover:bg-amber-600 text-white font-semibold text-xs px-3 py-1.5 rounded-md transition-colors cursor-pointer flex items-center gap-1.5"
+                                                >
+                                                    ⚡ Autofill Details from Existing Copy
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        navigate(
+                                                            `/book/${encodeURIComponent(
+                                                                isbnCheckResult.book?._id || isbnCheckResult.book?.bid || bookIdp1.trim()
+                                                            )}`
+                                                        )
+                                                    }
+                                                    className="cw-btn py-1.5 px-3 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                                                >
+                                                    <ExternalLink className="w-3.5 h-3.5 text-[#337ab7]" />
+                                                    <span>View Book Page</span>
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        navigate(
+                                                            `/admin?tab=${isbnCheckResult.book?.isApproved === false ? 'pending' : 'books'}&q=${encodeURIComponent(bookIdp1.trim())}`
+                                                        )
+                                                    }
+                                                    className="cw-btn py-1.5 px-3 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                                                >
+                                                    <LayoutDashboard className="w-3.5 h-3.5 text-[#3b9c88]" />
+                                                    <span>In Admin Panel</span>
+                                                </button>
+                                            </div>
                                         </div>
                                     ) : (
                                         <div className="p-2.5 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 text-xs font-semibold flex items-center gap-2">

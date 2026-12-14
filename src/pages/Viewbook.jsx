@@ -25,7 +25,9 @@ import {
   CheckCircle2,
   AlertCircle,
   Star,
-  MessageSquare
+  MessageSquare,
+  LayoutDashboard,
+  PlusCircle
 } from 'lucide-react';
 
 const Viewbook = () => {
@@ -38,7 +40,9 @@ const Viewbook = () => {
     isAuthenticated,
     isAdmin,
     isStaff,
+    canAccessAdminPanel,
     canManageCirculation,
+    canAddBooks,
     borrowBook,
     cancelBorrowRequest,
     giveBookToStudent,
@@ -159,33 +163,103 @@ const Viewbook = () => {
       }
       setError(null);
 
-      const basePrefix = String(data.bid || '').split('-')[0];
-      const name = data.name;
-      if (basePrefix) {
-        setLoadingCopies(true);
-        const copiesResponse = await fetch(
-          `${API_BASE_URL}/books?bid=${encodeURIComponent(basePrefix)}&name=${encodeURIComponent(name)}&all=true&limit=200`,
-          { headers: authHeaders }
-        );
-        if (copiesResponse.ok) {
-          const copiesResult = await copiesResponse.json();
-          const fetchedCopies =
-            copiesResult.data && copiesResult.data.length > 0 ? copiesResult.data : [data];
-          setCopies(fetchedCopies);
+      const normalizeTitle = (s) =>
+        String(s || '')
+          .trim()
+          .replace(/\s+/g, ' ')
+          .toLowerCase();
 
-          // Pre-select the first available SUX copy for librarian circulation
-          const firstAvail = fetchedCopies.find(
-            (c) => !c.borrowed || c.borrowed === '0' || c.borrowed === ''
-          );
-          setSelectedCopyBid(firstAvail ? firstAvail.bid : fetchedCopies[0]?.bid || data.bid);
-        } else {
-          setCopies([data]);
-          setSelectedCopyBid(data.bid);
-        }
-        setLoadingCopies(false);
+      const mergeUniqueCopies = (list) => {
+        const byKey = new Map();
+        list.forEach((item) => {
+          if (!item) return;
+          const key = item._id ? String(item._id) : String(item.bid || '');
+          if (key) byKey.set(key, item);
+        });
+        return Array.from(byKey.values()).sort((a, b) =>
+          String(a.bid || '').localeCompare(String(b.bid || ''), undefined, { numeric: true })
+        );
+      };
+
+      const selectFirstAvailableCopy = (list) => {
+        const firstAvail = list.find(
+          (c) => !c.borrowed || c.borrowed === '0' || c.borrowed === ''
+        );
+        setSelectedCopyBid(firstAvail ? firstAvail.bid : list[0]?.bid || data.bid);
+      };
+
+      // 1. Prefer sibling copies embedded directly by updated GET /books/:id
+      if (Array.isArray(data.copies) && data.copies.length > 0) {
+        const sortedCopies = mergeUniqueCopies(data.copies);
+        setCopies(sortedCopies);
+        selectFirstAvailableCopy(sortedCopies);
       } else {
-        setCopies([data]);
-        setSelectedCopyBid(data.bid);
+        // 2. Fallback for older backends: query by BID prefix WITHOUT passing unescaped `name=` regex
+        const rawBid = String(data.bid || '').trim();
+        const dashPrefix = rawBid.includes('-') ? rawBid.split('-')[0].trim() : '';
+        const isbn13Prefix = rawBid.length >= 13 ? rawBid.slice(0, 13).trim() : '';
+        const primaryPrefix = dashPrefix || isbn13Prefix || rawBid;
+        const targetTitleNorm = normalizeTitle(data.name);
+        const pendingSuffix = data.isApproved === false ? '&includePending=true' : '';
+
+        setLoadingCopies(true);
+        let collected = [data];
+
+        const fetchByBidPrefix = async (prefix) => {
+          if (!prefix) return [];
+          const res = await fetch(
+            `${API_BASE_URL}/books?bid=${encodeURIComponent(prefix)}&all=true&limit=500${pendingSuffix}`,
+            { headers: authHeaders }
+          );
+          if (!res.ok) return [];
+          const json = await res.json();
+          const rows = Array.isArray(json?.data) ? json.data : [];
+          return rows.filter((c) => !targetTitleNorm || normalizeTitle(c.name) === targetTitleNorm);
+        };
+
+        try {
+          if (primaryPrefix) {
+            const firstBatch = await fetchByBidPrefix(primaryPrefix);
+            collected = collected.concat(firstBatch);
+          }
+
+          // If catalog grouped by 13-char $substr(bid, 0, 13) without '-', retry using 13-char prefix
+          if (
+            mergeUniqueCopies(collected).length <= 1 &&
+            isbn13Prefix &&
+            isbn13Prefix !== primaryPrefix
+          ) {
+            const secondBatch = await fetchByBidPrefix(isbn13Prefix);
+            collected = collected.concat(secondBatch);
+          }
+
+          // Final fallback: search by `q` (which IS regex-escaped on backend) and match title + prefix/author
+          if (mergeUniqueCopies(collected).length <= 1 && data.name) {
+            const qRes = await fetch(
+              `${API_BASE_URL}/books?q=${encodeURIComponent(String(data.name).trim())}&all=true&limit=500${pendingSuffix}`,
+              { headers: authHeaders }
+            );
+            if (qRes.ok) {
+              const qJson = await qRes.json();
+              const qRows = Array.isArray(qJson?.data) ? qJson.data : [];
+              const targetAuthorNorm = normalizeTitle(data.author);
+              const matchedByTitle = qRows.filter((c) => {
+                if (normalizeTitle(c.name) !== targetTitleNorm) return false;
+                const cBid = String(c.bid || '').trim();
+                if (isbn13Prefix && cBid.startsWith(isbn13Prefix)) return true;
+                if (dashPrefix && (cBid === dashPrefix || cBid.startsWith(`${dashPrefix}-`))) return true;
+                return targetAuthorNorm && normalizeTitle(c.author) === targetAuthorNorm;
+              });
+              collected = collected.concat(matchedByTitle);
+            }
+          }
+        } finally {
+          setLoadingCopies(false);
+        }
+
+        const finalCopies = mergeUniqueCopies(collected);
+        setCopies(finalCopies);
+        selectFirstAvailableCopy(finalCopies);
       }
     } catch (err) {
       setError(err.message);
@@ -639,13 +713,20 @@ const Viewbook = () => {
     return <span className="cw-badge-borrowed">Borrowed</span>;
   };
 
+  const adminBookUrl = `/admin?tab=${book?.isApproved === false ? 'pending' : 'books'}&q=${encodeURIComponent(
+    baseIsbnOfBook || book?.bid || book?.name || ''
+  )}`;
+  const addBookCopiesUrl = `/add?isbn=${encodeURIComponent(
+    baseIsbnOfBook || book?.bid || ''
+  )}&bookId=${encodeURIComponent(book?._id || book?.bid || '')}`;
+
   return (
     <div className="min-h-screen w-full bg-[var(--bg-app)] text-[var(--text-primary)] pt-20 pb-12 px-4 sm:px-8">
       <Navbar />
 
       <div className="max-w-6xl mx-auto">
         {/* Top Breadcrumb / Back Bar */}
-        <div className="flex items-center justify-between pb-4 mb-6 border-b border-[var(--border-color)]">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 mb-6 border-b border-[var(--border-color)]">
           <button
             onClick={() => navigate(-1)}
             className="cw-btn px-3.5 py-1.5 text-xs flex items-center gap-2 cursor-pointer"
@@ -654,9 +735,33 @@ const Viewbook = () => {
             <span>Back to Catalogue</span>
           </button>
 
-          <span className="text-xs font-mono text-[var(--text-secondary)]">
-            Record ID: {(book.bid || '').split('-')[0]}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {canAccessAdminPanel && (
+              <button
+                type="button"
+                onClick={() => navigate(adminBookUrl)}
+                className="cw-btn px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                title="Open this book inside Admin Panel"
+              >
+                <LayoutDashboard className="w-3.5 h-3.5 text-[#337ab7]" />
+                <span>In Admin Panel</span>
+              </button>
+            )}
+            {canAddBooks && (
+              <button
+                type="button"
+                onClick={() => navigate(addBookCopiesUrl)}
+                className="cw-btn px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                title="Open this book in Add Book to register more copies"
+              >
+                <PlusCircle className="w-3.5 h-3.5 text-[#3b9c88]" />
+                <span>+ Add Copies</span>
+              </button>
+            )}
+            <span className="text-xs font-mono text-[var(--text-secondary)] ml-1">
+              Record ID: {(book.bid || '').split('-')[0]}
+            </span>
+          </div>
         </div>
 
         {/* Main Book Record Card */}
@@ -785,26 +890,48 @@ const Viewbook = () => {
                 )}
 
                 {/* Metadata Controls */}
-                {isAdmin && (
+                {canAccessAdminPanel && (
                   <div className="pt-3 mt-3 border-t border-[var(--border-color)] space-y-2">
                     <p className="text-[11px] font-semibold text-[var(--text-secondary)] uppercase tracking-wider">
                       Catalog Record Controls
                     </p>
-                    <div className="grid grid-cols-2 gap-2">
+                    {isAdmin && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          onClick={() => setShowEditModal(true)}
+                          className="cw-btn py-2 px-3 text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Edit className="w-3.5 h-3.5 text-[#337ab7]" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          onClick={handleDeleteBook}
+                          className="cw-btn-danger py-2 px-3 text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    )}
+                    <div className="grid grid-cols-1 gap-2">
                       <button
-                        onClick={() => setShowEditModal(true)}
-                        className="cw-btn py-2 px-3 text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                        type="button"
+                        onClick={() => navigate(adminBookUrl)}
+                        className="cw-btn py-2 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                       >
-                        <Edit className="w-3.5 h-3.5 text-[#337ab7]" />
-                        <span>Edit</span>
+                        <LayoutDashboard className="w-3.5 h-3.5 text-[#337ab7]" />
+                        <span>Manage in Admin Panel</span>
                       </button>
-                      <button
-                        onClick={handleDeleteBook}
-                        className="cw-btn-danger py-2 px-3 text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Delete</span>
-                      </button>
+                      {canAddBooks && (
+                        <button
+                          type="button"
+                          onClick={() => navigate(addBookCopiesUrl)}
+                          className="cw-btn py-2 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <PlusCircle className="w-3.5 h-3.5 text-[#3b9c88]" />
+                          <span>Add Copies (Add Book)</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -958,7 +1085,11 @@ const Viewbook = () => {
                       >
                         {allCopies
                           .slice()
-                          .sort((a, b) => String(a.bid).localeCompare(String(b.bid)))
+                          .sort((a, b) =>
+                            String(a.bid || '').localeCompare(String(b.bid || ''), undefined, {
+                              numeric: true
+                            })
+                          )
                           .map((c) => {
                             const suxNum = String(c.bid || '').includes('-')
                               ? String(c.bid).split('-').slice(1).join('-')
@@ -1176,11 +1307,33 @@ const Viewbook = () => {
 
               {/* Copies & SUX Inventory Table */}
               <div className="pt-4 border-t border-[var(--border-color)]">
-                <div className="flex items-center justify-between mb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                   <h3 className="text-sm font-bold text-[var(--text-primary)]">
                     Holdings &amp; SUX Copy Inventory ({allCopies.length})
                   </h3>
-                  <span className="cw-badge-info">Active Holdings</span>
+                  <div className="flex items-center gap-2">
+                    {canAddBooks && (
+                      <button
+                        type="button"
+                        onClick={() => navigate(addBookCopiesUrl)}
+                        className="cw-btn py-1 px-2.5 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <PlusCircle className="w-3 h-3 text-[#3b9c88]" />
+                        <span>+ Add Copies</span>
+                      </button>
+                    )}
+                    {canAccessAdminPanel && (
+                      <button
+                        type="button"
+                        onClick={() => navigate(adminBookUrl)}
+                        className="cw-btn py-1 px-2.5 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <LayoutDashboard className="w-3 h-3 text-[#337ab7]" />
+                        <span>Admin Directory</span>
+                      </button>
+                    )}
+                    <span className="cw-badge-info">Active Holdings</span>
+                  </div>
                 </div>
 
                 {loadingCopies ? (
@@ -1202,7 +1355,11 @@ const Viewbook = () => {
                       <tbody>
                         {allCopies
                           .slice()
-                          .sort((a, b) => String(a.bid).localeCompare(String(b.bid)))
+                          .sort((a, b) =>
+                            String(a.bid || '').localeCompare(String(b.bid || ''), undefined, {
+                              numeric: true
+                            })
+                          )
                           .map((copy) => {
                             const suxNum = String(copy.bid || '').includes('-')
                               ? String(copy.bid).split('-').slice(1).join('-')

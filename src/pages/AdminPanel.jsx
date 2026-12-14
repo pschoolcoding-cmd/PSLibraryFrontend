@@ -8,7 +8,7 @@ import {
   BookOpen, Users, PlusCircle, Search, MoreVertical, Edit3, Trash2,
   Copy, Sparkles, Filter, ChevronLeft, ChevronRight, CheckCircle2,
   AlertCircle, Shield, UserPlus, RefreshCw, X, Upload, Calendar, ArrowRight,
-  Layers, Lock, RotateCcw, Clock, UserCheck, Bookmark, Database
+  Layers, Lock, RotateCcw, Clock, UserCheck, Bookmark, Database, Eye, ExternalLink
 } from 'lucide-react';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'https://pslibrarybackend.onrender.com';
@@ -16,7 +16,7 @@ const API_KEY = import.meta.env.VITE_API_KEY || 'supersecret';
 
 export default function AdminPanel() {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const {
     token,
     isAdmin,
@@ -41,7 +41,7 @@ export default function AdminPanel() {
   const [subFilter, setSubFilter] = useState('all'); // 'all', 'borrowed', 'available' / 'readers', 'admins'
 
   // Search & Pagination
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(() => searchParams.get('q') || '');
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
@@ -289,7 +289,23 @@ export default function AdminPanel() {
     setPage(1);
     setTotalPages(1);
     setTotalCount(0);
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', tabName);
+    setSearchParams(next, { replace: true });
   };
+
+  // Sync tab & searchQuery when navigated to /admin?tab=...&q=... from Viewbook or AddBook
+  useEffect(() => {
+    const tabParam = searchParams.get('tab');
+    const qParam = searchParams.get('q');
+    void Promise.resolve().then(() => {
+      if (tabParam) setActiveTab(tabParam);
+      if (qParam !== null) {
+        setSearchQuery(qParam);
+        setPage(1);
+      }
+    });
+  }, [searchParams]);
 
   // Fetch Users / Readers
   const fetchUsers = async () => {
@@ -992,7 +1008,14 @@ export default function AdminPanel() {
                   />
                   {searchQuery && (
                     <button
-                      onClick={() => setSearchQuery('')}
+                      onClick={() => {
+                        setSearchQuery('');
+                        if (searchParams.has('q')) {
+                          const next = new URLSearchParams(searchParams);
+                          next.delete('q');
+                          setSearchParams(next, { replace: true });
+                        }
+                      }}
                       className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     >
                       <X className="w-3.5 h-3.5" />
@@ -1339,18 +1362,27 @@ export default function AdminPanel() {
                     </div>
                   ) : (
                     <div className="divide-y divide-[var(--border-color)]">
-                      {pendingBooks.map((book) => (
+                      {pendingBooks.map((book) => {
+                        const baseIsbn = String(book.bid || '').split('-')[0];
+                        return (
                         <div key={book._id} className="flex items-start gap-4 p-4 hover:bg-[var(--bg-hover)] transition-colors">
                           <img
                             src={book.image || 'https://images.unsplash.com/photo-1543002588-bfa74002ed7e?auto=format&fit=crop&q=80&w=200'}
                             alt={book.name}
-                            className="w-12 h-16 object-cover rounded border border-[var(--border-color)] shrink-0"
+                            onClick={() => navigate(`/book/${book._id || book.bid}`)}
+                            className="w-12 h-16 object-cover rounded border border-[var(--border-color)] shrink-0 cursor-pointer"
                             onError={(e) => { e.target.src = 'https://images.unsplash.com/photo-1543002588-bfa74002ed7e?auto=format&fit=crop&q=80&w=200'; }}
                           />
                           <div className="flex-1 min-w-0">
                             <div className="flex items-start justify-between gap-4 flex-wrap">
                               <div>
-                                <p className="font-bold text-[var(--text-primary)] text-sm leading-tight">{book.name}</p>
+                                <button
+                                  type="button"
+                                  onClick={() => navigate(`/book/${book._id || book.bid}`)}
+                                  className="font-bold text-[var(--text-primary)] hover:text-[#337ab7] hover:underline text-sm leading-tight text-left cursor-pointer"
+                                >
+                                  {book.name}
+                                </button>
                                 <p className="text-xs text-[var(--text-secondary)] mt-0.5">by <span className="font-semibold text-[#3b9c88]">{book.author || 'Unknown Author'}</span></p>
                                 <div className="flex items-center gap-2 mt-2 flex-wrap">
                                   <span className="text-[10px] font-mono text-[var(--text-secondary)] bg-[var(--bg-secondary)] border border-[var(--border-color)] px-2 py-0.5 rounded">{book.bid}</span>
@@ -1364,7 +1396,27 @@ export default function AdminPanel() {
                                   )}
                                 </div>
                               </div>
-                              <div className="flex items-center gap-2 shrink-0">
+                              <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                                <button
+                                  type="button"
+                                  onClick={() => navigate(`/book/${book._id || book.bid}`)}
+                                  className="cw-btn px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                                >
+                                  <Eye className="w-3.5 h-3.5 text-[#337ab7]" />
+                                  <span>View Book</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    navigate(
+                                      `/add?isbn=${encodeURIComponent(baseIsbn)}&bookId=${encodeURIComponent(book._id || book.bid)}`
+                                    )
+                                  }
+                                  className="cw-btn px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                                >
+                                  <PlusCircle className="w-3.5 h-3.5 text-[#3b9c88]" />
+                                  <span>Add Copies</span>
+                                </button>
                                 <button
                                   onClick={() => handleApproveBook(book._id)}
                                   className="bg-[#3b9c88] hover:bg-[#318473] text-white font-semibold text-xs px-3.5 py-1.5 rounded-md transition-colors flex items-center gap-1.5 cursor-pointer"
@@ -1386,7 +1438,8 @@ export default function AdminPanel() {
                             )}
                           </div>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -1536,15 +1589,21 @@ export default function AdminPanel() {
                                       <img
                                         src={book.image || 'https://images.unsplash.com/photo-1543002588-bfa74002ed7e?auto=format&fit=crop&q=80&w=200'}
                                         alt={book.name}
-                                        className="w-9 h-13 object-cover rounded border border-[var(--border-color)] shrink-0 bg-[var(--bg-secondary)]"
+                                        onClick={() => navigate(`/book/${book._id || book.bid}`)}
+                                        className="w-9 h-13 object-cover rounded border border-[var(--border-color)] shrink-0 bg-[var(--bg-secondary)] cursor-pointer"
                                         onError={(e) => {
                                           e.target.src = 'https://images.unsplash.com/photo-1543002588-bfa74002ed7e?auto=format&fit=crop&q=80&w=200';
                                         }}
                                       />
                                       <div>
-                                        <p className="font-bold text-[var(--text-primary)] group-hover:text-[#337ab7] transition-colors line-clamp-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => navigate(`/book/${book._id || book.bid}`)}
+                                          className="font-bold text-[var(--text-primary)] hover:text-[#337ab7] hover:underline transition-colors line-clamp-1 text-left cursor-pointer"
+                                          title="Open View Book page"
+                                        >
                                           {book.name}
-                                        </p>
+                                        </button>
                                         <p className="text-[10px] text-[var(--text-muted)] font-mono">
                                           {book.whentaken ? `Intake: ${book.whentaken}` : 'Intake: 01/04/2026'}
                                         </p>
@@ -1595,21 +1654,59 @@ export default function AdminPanel() {
                                     </div>
                                   </td>
 
-                                  {/* 3-Dots Action Popup Menu */}
+                                  {/* 3-Dots Action Popup Menu + Quick View Book */}
                                   <td className="py-3.5 px-5 text-right relative">
-                                    <button
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setActionMenuId(actionMenuId === book._id ? null : book._id);
-                                      }}
-                                      className="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
-                                    >
-                                      <MoreVertical className="w-4 h-4" />
-                                    </button>
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => navigate(`/book/${book._id || book.bid}`)}
+                                        className="px-2.5 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-secondary)] hover:bg-[var(--bg-hover)] text-[11px] font-semibold text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                        title="Open View Book page"
+                                      >
+                                        <Eye className="w-3 h-3 text-[#337ab7]" />
+                                        <span>View</span>
+                                      </button>
+                                      <button
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setActionMenuId(actionMenuId === book._id ? null : book._id);
+                                        }}
+                                        className="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                                      >
+                                        <MoreVertical className="w-4 h-4" />
+                                      </button>
+                                    </div>
 
                                     {/* POPUP ACTION DROPDOWN */}
                                     {actionMenuId === book._id && (
-                                      <div className="absolute right-6 top-11 w-48 bg-[var(--bg-elevated)] border border-[var(--border-color)] rounded-lg shadow-xl p-1.5 z-50 text-left">
+                                      <div className="absolute right-6 top-11 w-52 bg-[var(--bg-elevated)] border border-[var(--border-color)] rounded-lg shadow-xl p-1.5 z-50 text-left">
+                                        <button
+                                          onClick={() => {
+                                            setActionMenuId(null);
+                                            navigate(`/book/${book._id || book.bid}`);
+                                          }}
+                                          className="w-full px-3 py-2 rounded-md text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] flex items-center gap-2.5 transition-colors cursor-pointer"
+                                        >
+                                          <ExternalLink className="w-3.5 h-3.5 text-[#337ab7]" />
+                                          View Book Page
+                                        </button>
+
+                                        <button
+                                          onClick={() => {
+                                            setActionMenuId(null);
+                                            const baseIsbn = String(book.bid || '').split('-')[0];
+                                            navigate(
+                                              `/add?isbn=${encodeURIComponent(baseIsbn)}&bookId=${encodeURIComponent(book._id || book.bid)}`
+                                            );
+                                          }}
+                                          className="w-full px-3 py-2 rounded-md text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] flex items-center gap-2.5 transition-colors cursor-pointer mt-0.5"
+                                        >
+                                          <PlusCircle className="w-3.5 h-3.5 text-[#3b9c88]" />
+                                          Open in Add Book (+ Copies)
+                                        </button>
+
+                                        <div className="h-px bg-[var(--border-color)] my-1" />
+
                                         <button
                                           onClick={() => {
                                             setActionMenuId(null);
